@@ -682,6 +682,10 @@ public sealed class MainForm : Form
 
     private void PerformUndo()
     {
+        // The active drag restores its own snapshot, which would drop the undone action
+        if (_previewCanvas.IsDragging)
+            return;
+
         _grid.EndEdit();
         if (_undoManager.Undo(_doc) is null)
             return;
@@ -695,6 +699,9 @@ public sealed class MainForm : Form
 
     private void PerformRedo()
     {
+        if (_previewCanvas.IsDragging)
+            return;
+
         _grid.EndEdit();
         if (_undoManager.Redo(_doc) is null)
             return;

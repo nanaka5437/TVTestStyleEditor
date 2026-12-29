@@ -62,7 +62,8 @@ public sealed partial class StyleIniDocument
         var doc = Parse(templateText);
         doc.FilePath = filePath;
         doc.Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
-        doc.OriginalContent = filePath is null ? string.Empty : doc.ToText();
+        // Newly created template has not been written to disk yet, so treat as dirty until Save()
+        doc.OriginalContent = string.Empty;
         return doc;
     }
 

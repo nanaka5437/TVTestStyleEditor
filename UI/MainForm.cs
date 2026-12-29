@@ -43,6 +43,8 @@ public sealed class MainForm : Form
 
     private readonly Font _boldCellFont;
     private readonly Font _regularCellFont;
+    private readonly Font _headerFont;
+    private ContextMenuStrip? _gridContextMenu;
 
     private ToolStripMenuItem _undoMenuItem = null!;
     private ToolStripMenuItem _redoMenuItem = null!;
@@ -70,6 +72,7 @@ public sealed class MainForm : Form
 
         _regularCellFont = new Font(Font, FontStyle.Regular);
         _boldCellFont = new Font(Font, FontStyle.Bold);
+        _headerFont = new Font(Font.FontFamily, 10.5f, FontStyle.Bold);
 
         var menuStrip = BuildMenuStrip();
         var toolStrip = BuildToolStrip(out _profileCombo, out _undoToolButton, out _redoToolButton, out _previewToggleButton);
@@ -196,7 +199,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Top,
             Height = 30,
             Padding = new Padding(10, 6, 10, 0),
-            Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold)
+            Font = _headerFont
         };
 
         _grid = BuildEditorGrid();
@@ -332,7 +335,7 @@ public sealed class MainForm : Form
             Width = 68,
             Margin = new Padding(0, 1, 6, 0)
         };
-        zoomCombo.Items.AddRange(["100%", "125%", "150%", "175%", "200%", "250%", "300%"]);
+        zoomCombo.Items.AddRange(["100%", "125%", "150%", "175%", "200%", "225%", "250%", "275%", "300%"]);
         zoomCombo.SelectedIndex = 0;
         var zoomRef = zoomCombo;
         zoomRef.SelectedIndexChanged += (_, _) =>
@@ -515,6 +518,7 @@ public sealed class MainForm : Form
             var field = _visibleFields[grid.CurrentRow.Index];
             bulkMarginsItem.Enabled = TryGetFourSidePrefix(field.Key, out string _);
         };
+        _gridContextMenu = ctxMenu;
         grid.ContextMenuStrip = ctxMenu;
         grid.CellMouseDown += (_, e) =>
         {
@@ -625,9 +629,16 @@ public sealed class MainForm : Form
             if (_profileCombo.SelectedItem is ProfileEntry entry)
             {
                 if (File.Exists(entry.FilePath))
+                {
                     OpenFile(entry.FilePath, promptIfDirty: true);
+                    if (!string.Equals(_doc.FilePath, entry.FilePath, StringComparison.OrdinalIgnoreCase))
+                        RefreshProfileCombo();
+                }
                 else
+                {
                     MessageBox.Show(this, $"ファイルが見つかりません:\n{entry.FilePath}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    RefreshProfileCombo();
+                }
             }
         };
         ts.Items.Add(profileCombo);
@@ -765,7 +776,13 @@ public sealed class MainForm : Form
         if (_selectedCategory == AllCategoryTag)
             nodeToSelect = allNode;
 
-        _categoryTree.SelectedNode = nodeToSelect ?? allNode;
+        if (nodeToSelect is null)
+        {
+            _selectedCategory = AllCategoryTag;
+            nodeToSelect = allNode;
+        }
+
+        _categoryTree.SelectedNode = nodeToSelect;
         _categoryTree.EndUpdate();
         _suppressEvents = false;
     }
@@ -1324,12 +1341,14 @@ public sealed class MainForm : Form
             if (!ConfirmDiscardIfDirty())
                 return;
             _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText, iniPath);
+            _undoManager.Clear();
             _companionColors = TVTestColorScheme.LoadFromCompanionIni(iniPath);
             _selectedDesignElement = null;
             RefreshProfileCombo();
             RefreshCategoryTree();
             RebuildGridRows();
             UpdateStatusBar();
+            UpdateUndoRedoUi();
             _previewCanvas.SetDocument(_doc, _useCompanionColorsCheck.Checked ? _companionColors : TVTestColorScheme.CreateDefault());
         }
     }
@@ -1470,7 +1489,8 @@ public sealed class MainForm : Form
             return;
         }
 
-        var defaultName = Path.GetFileName(Path.GetDirectoryName(_doc.FilePath)) ?? Path.GetFileName(_doc.FilePath);
+        var dirName = Path.GetFileName(Path.GetDirectoryName(_doc.FilePath));
+        var defaultName = string.IsNullOrEmpty(dirName) ? Path.GetFileName(_doc.FilePath) : dirName;
         _config.Profiles.Add(new ProfileEntry { Name = defaultName, FilePath = _doc.FilePath });
         _config.Save();
         RefreshProfileCombo();
@@ -1505,8 +1525,8 @@ public sealed class MainForm : Form
         }
 
         _undoManager.Record($"プリセット適用: {preset.Name}", changes);
+        RefreshCategoryTree();
         RebuildGridRows();
-        UpdateCategoryTreeCountsInPlace();
         UpdateStatusBar();
         UpdateUndoRedoUi();
         _previewCanvas.RefreshPreview();
@@ -1564,7 +1584,7 @@ public sealed class MainForm : Form
     {
         if (string.IsNullOrEmpty(_doc.FilePath) || !File.Exists(_doc.FilePath))
             return;
-        System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{_doc.FilePath}\"");
+        using var proc = System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{_doc.FilePath}\"");
     }
 
     private void SaveAndRestartTvTest()
@@ -1591,11 +1611,10 @@ public sealed class MainForm : Form
             return;
         }
 
+        var matched = new List<System.Diagnostics.Process>();
         try
         {
-            // Close only TVTest.exe instances running from this exact folder
             var running = System.Diagnostics.Process.GetProcessesByName("TVTest");
-            var matched = new List<System.Diagnostics.Process>();
             foreach (var proc in running)
             {
                 try
@@ -1620,9 +1639,8 @@ public sealed class MainForm : Form
             if (matched.Count > 0)
             {
                 foreach (var proc in matched)
-                {
                     proc.CloseMainWindow();
-                }
+
                 foreach (var proc in matched)
                 {
                     if (!proc.WaitForExit(4000))
@@ -1633,14 +1651,12 @@ public sealed class MainForm : Form
                             "再起動の中断",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Warning);
-                        foreach (var p in matched) p.Dispose();
                         return;
                     }
-                    proc.Dispose();
                 }
             }
 
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = tvTestExe,
                 WorkingDirectory = dir,
@@ -1650,6 +1666,11 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(this, $"TVTest の起動/再起動に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            foreach (var p in matched)
+                p.Dispose();
         }
     }
 
@@ -1670,5 +1691,17 @@ public sealed class MainForm : Form
         _grid.EndEdit();
         if (!ConfirmDiscardIfDirty())
             e.Cancel = true;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _regularCellFont.Dispose();
+            _boldCellFont.Dispose();
+            _headerFont.Dispose();
+            _gridContextMenu?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

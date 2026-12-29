@@ -844,7 +844,7 @@ public sealed class MainForm : Form
             var keySet = new HashSet<string>(_selectedDesignElement.RelatedKeys, StringComparer.OrdinalIgnoreCase);
             fields.AddRange(StyleSchema.Definitions.Where(d => keySet.Contains(d.Key)));
         }
-        else if (_selectedCategory == CustomCategoryTag)
+        else if (_selectedCategory == CustomCategoryTag && !hasQuery)
         {
             foreach (var u in GetUnknownEntries())
             {
@@ -1117,7 +1117,19 @@ public sealed class MainForm : Form
             UpdateStatusBar();
             UpdateUndoRedoUi();
             _previewCanvas.RefreshPreview();
+            if (!enabled)
+                RefreshEnabledFilterAfterEdit();
         }
+    }
+
+    private void RefreshEnabledFilterAfterEdit()
+    {
+        if (_onlyEnabledCheck.Checked && IsHandleCreated)
+            BeginInvoke(() =>
+            {
+                if (!IsDisposed && _onlyEnabledCheck.Checked)
+                    RebuildGridRows();
+            });
     }
 
     private void OnGridCellContentClick(object? sender, DataGridViewCellEventArgs e)
@@ -1150,6 +1162,7 @@ public sealed class MainForm : Form
         UpdateStatusBar();
         UpdateUndoRedoUi();
         _previewCanvas.RefreshPreview();
+        RefreshEnabledFilterAfterEdit();
     }
 
     private void OnGridSelectionChanged(object? sender, EventArgs e)

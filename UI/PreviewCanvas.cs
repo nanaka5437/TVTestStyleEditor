@@ -22,7 +22,7 @@ public sealed partial class PreviewCanvas : Control
         public required DragHandleKind Handle { get; init; }
         public required Point StartMouse { get; init; }
         public required int EffectiveDpi { get; init; }
-        public required Dictionary<string, (bool OldEnabled, string OldRaw, int StartVal, string Unit)> InitialKeys { get; init; }
+        public required Dictionary<string, (bool OldPresent, bool OldEnabled, string OldRaw, int StartVal, string Unit)> InitialKeys { get; init; }
         public string LiveStatusText { get; set; } = string.Empty;
     }
 
@@ -367,7 +367,8 @@ public sealed partial class PreviewCanvas : Control
                 kv.Value.OldRaw,
                 cur.IsEnabled,
                 cur.IsPresent ? cur.Value : (def?.DefaultRawValue ?? ""),
-                def?.Description));
+                def?.Description,
+                kv.Value.OldPresent));
         }
 
         var effective = changes
@@ -404,7 +405,7 @@ public sealed partial class PreviewCanvas : Control
             return;
 
         var metrics = new StyleMetrics(_doc, _previewDpi);
-        var initial = new Dictionary<string, (bool OldEnabled, string OldRaw, int StartVal, string Unit)>(StringComparer.OrdinalIgnoreCase);
+        var initial = new Dictionary<string, (bool OldPresent, bool OldEnabled, string OldRaw, int StartVal, string Unit)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var key in keys)
         {
@@ -412,7 +413,7 @@ public sealed partial class PreviewCanvas : Control
             var def = StyleSchema.Find("Styles", key);
             var raw = entry.IsPresent ? entry.Value : (def?.DefaultRawValue ?? "0");
             var (val, unit) = StyleSchema.ParseDimension(raw);
-            initial[key] = (entry.IsEnabled, raw, val, unit);
+            initial[key] = (entry.IsPresent, entry.IsEnabled, raw, val, unit);
         }
 
         _dragSession = new ActiveDragSession

@@ -1081,7 +1081,7 @@ public sealed class MainForm : Form
             _doc.SetEntry(field.Section, field.Key, enabled, rawValue, field.Description);
             _undoManager.Record(
                 $"{field.Key} の変更",
-                [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, enabled, rawValue, field.Description)]);
+                [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, enabled, rawValue, field.Description, prev.IsPresent)]);
 
             _suppressEvents = true;
             row.Cells[ColKey].Style.Font = enabled ? _boldCellFont : _regularCellFont;
@@ -1128,7 +1128,7 @@ public sealed class MainForm : Form
         _doc.SetEntry(field.Section, field.Key, enabled: false, value: field.DefaultRawValue);
         _undoManager.Record(
             $"{field.Key} をデフォルトに戻す",
-            [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, false, field.DefaultRawValue, field.Description)]);
+            [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, false, field.DefaultRawValue, field.Description, prev.IsPresent)]);
         UpdateCategoryTreeCountsInPlace();
         UpdateStatusBar();
         UpdateUndoRedoUi();
@@ -1189,7 +1189,7 @@ public sealed class MainForm : Form
             var def = StyleSchema.Find("Styles", kv.Key);
             var prevVal = prev.IsPresent ? prev.Value : (def?.DefaultRawValue ?? "0");
             _doc.SetEntry("Styles", kv.Key, enabled: true, value: kv.Value, commentAbove: def?.Description);
-            changes.Add(new StyleKeyChange("Styles", kv.Key, prev.IsEnabled, prevVal, true, kv.Value, def?.Description));
+            changes.Add(new StyleKeyChange("Styles", kv.Key, prev.IsEnabled, prevVal, true, kv.Value, def?.Description, prev.IsPresent));
         }
 
         _undoManager.Record($"4方向一括設定: {prefix}", changes);
@@ -1501,7 +1501,7 @@ public sealed class MainForm : Form
             var def = StyleSchema.Find(e.Section, e.Key);
             var prevVal = prev.IsPresent ? prev.Value : (def?.DefaultRawValue ?? string.Empty);
             _doc.SetEntry(e.Section, e.Key, enabled: true, value: e.Value, commentAbove: def?.Description);
-            changes.Add(new StyleKeyChange(e.Section, e.Key, prev.IsEnabled, prevVal, true, e.Value, def?.Description));
+            changes.Add(new StyleKeyChange(e.Section, e.Key, prev.IsEnabled, prevVal, true, e.Value, def?.Description, prev.IsPresent));
         }
 
         _undoManager.Record($"プリセット適用: {preset.Name}", changes);

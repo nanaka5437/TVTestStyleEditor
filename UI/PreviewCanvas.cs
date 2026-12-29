@@ -22,6 +22,7 @@ public sealed partial class PreviewCanvas : Control
         public required DragHandleKind Handle { get; init; }
         public required Point StartMouse { get; init; }
         public required int EffectiveDpi { get; init; }
+        public required IReadOnlyList<IniLine> InitialLines { get; init; }
         public required Dictionary<string, (bool OldPresent, bool OldEnabled, string OldRaw, int StartVal, string Unit)> InitialKeys { get; init; }
         public string LiveStatusText { get; set; } = string.Empty;
     }
@@ -390,6 +391,8 @@ public sealed partial class PreviewCanvas : Control
 
         if (!commit)
         {
+            _doc.RestoreLines(session.InitialLines);
+            LiveValueUpdated?.Invoke(this, EventArgs.Empty);
             Invalidate();
             return;
         }
@@ -463,6 +466,7 @@ public sealed partial class PreviewCanvas : Control
             Handle = handle,
             StartMouse = startMouse,
             EffectiveDpi = metrics.EffectiveDpi,
+            InitialLines = _doc.CaptureLines(),
             InitialKeys = initial
         };
         Capture = true;
@@ -477,6 +481,7 @@ public sealed partial class PreviewCanvas : Control
         bool snap4 = (ModifierKeys & Keys.Shift) != 0;
 
         var statusParts = new List<string>();
+        _doc.RestoreLines(s.InitialLines);
 
         void ApplyDelta(string key, int pixelDelta, bool isMarginKey)
         {
@@ -497,10 +502,14 @@ public sealed partial class PreviewCanvas : Control
             maxVal = Math.Max(minVal, maxVal);
 
             int unitDelta = StyleMetrics.FromPixels(pixelDelta, init.Unit, s.EffectiveDpi);
+            if (unitDelta == 0)
+                return;
             int rawNext = init.StartVal + unitDelta;
             if (snap4)
                 rawNext = (int)Math.Round(rawNext / 4.0) * 4;
             int nextVal = Math.Clamp(rawNext, minVal, maxVal);
+            if (nextVal == init.StartVal)
+                return;
 
             var formatted = StyleSchema.FormatDimension(nextVal, init.Unit);
             var def = StyleSchema.Find("Styles", key);

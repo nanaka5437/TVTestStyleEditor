@@ -21,6 +21,8 @@ public sealed class IniLine
     public string Value { get; set; } = string.Empty;
     public bool IsCommented { get; set; }
 
+    internal IniLine Clone() => (IniLine)MemberwiseClone();
+
     public string Format()
     {
         if (Kind != IniLineKind.Entry)
@@ -46,6 +48,14 @@ public sealed partial class StyleIniDocument
     public string OriginalContent { get; private set; } = string.Empty;
 
     public bool IsDirty => ToText() != OriginalContent;
+
+    internal IReadOnlyList<IniLine> CaptureLines() => Lines.Select(line => line.Clone()).ToArray();
+
+    internal void RestoreLines(IReadOnlyList<IniLine> snapshot)
+    {
+        Lines.Clear();
+        Lines.AddRange(snapshot.Select(line => line.Clone()));
+    }
 
     public static StyleIniDocument Load(string path)
     {

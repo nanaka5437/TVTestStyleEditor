@@ -48,16 +48,20 @@ public static partial class StyleSchema
 
     public static (int Value, string Unit) ParseDimension(string raw)
     {
-        var trimmed = raw.Trim();
-        var m = DimensionRegex().Match(trimmed);
-        if (m.Success && int.TryParse(m.Groups[1].Value, out int v))
+        return TryParseDimension(raw, out int value, out string unit) ? (value, unit) : (0, "");
+    }
+
+    public static bool TryParseDimension(string raw, out int value, out string unit)
+    {
+        var m = DimensionRegex().Match(raw.Trim());
+        if (m.Success && int.TryParse(m.Groups[1].Value, out value))
         {
-            var unit = m.Groups[2].Value.ToLowerInvariant();
-            if (!DimensionUnits.Contains(unit))
-                unit = "";
-            return (v, unit);
+            unit = m.Groups[2].Value.ToLowerInvariant();
+            return true;
         }
-        return (0, "");
+        value = 0;
+        unit = "";
+        return false;
     }
 
     public static string FormatDimension(int value, string unit)

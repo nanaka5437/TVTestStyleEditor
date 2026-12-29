@@ -1086,6 +1086,9 @@ public sealed class MainForm : Form
 
         bool enabled = row.Cells[ColEnabled].Value is true;
 
+        if (e.ColumnIndex == ColValue && !AcceptNumericInput(row, field))
+            return;
+
         if (e.ColumnIndex is ColValue or ColUnit)
         {
             if (!enabled)
@@ -1129,6 +1132,40 @@ public sealed class MainForm : Form
             if (!enabled)
                 RefreshEnabledFilterAfterEdit();
         }
+    }
+
+    /// <summary>
+    /// Validates a typed number. Invalid input puts the current value back instead of
+    /// replacing it with the default; a unit typed with the number moves to the unit cell.
+    /// </summary>
+    private bool AcceptNumericInput(DataGridViewRow row, StyleFieldDefinition field)
+    {
+        if (field.Kind is not (StyleValueKind.Dimension or StyleValueKind.Integer))
+            return true;
+
+        var input = row.Cells[ColValue].Value?.ToString()?.Trim() ?? string.Empty;
+        var state = _doc.GetEntry(field.Section, field.Key);
+        var currentRaw = state.IsPresent ? state.Value : field.DefaultRawValue;
+        bool accepted;
+
+        _suppressEvents = true;
+        if (field.Kind == StyleValueKind.Dimension)
+        {
+            accepted = StyleSchema.TryParseDimension(input, out int value, out string unit);
+            if (!accepted)
+                (value, _) = StyleSchema.ParseDimension(currentRaw);
+            else if (unit.Length > 0)
+                row.Cells[ColUnit].Value = StyleSchema.UnitToDisplay(unit);
+            row.Cells[ColValue].Value = value.ToString();
+        }
+        else
+        {
+            accepted = int.TryParse(input, out _);
+            if (!accepted)
+                row.Cells[ColValue].Value = currentRaw.Trim();
+        }
+        _suppressEvents = false;
+        return accepted;
     }
 
     private void RefreshEnabledFilterAfterEdit()

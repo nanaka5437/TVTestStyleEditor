@@ -21,6 +21,8 @@ public sealed class ElementDragBinding
     public bool InvertBottom { get; init; }
     public int MinValue { get; init; } = 0;
     public int MaxValue { get; init; } = 200;
+    public int? HeightMinValue { get; init; }
+    public int? HeightMaxValue { get; init; }
     public int? MarginMinValue { get; init; }
     public int? MarginMaxValue { get; init; }
 

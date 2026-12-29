@@ -15,10 +15,13 @@ public sealed class IniLine
 {
     public IniLineKind Kind { get; set; }
     public string RawText { get; set; } = string.Empty;
+    public string? Terminator { get; set; }
     public string Section { get; set; } = string.Empty;
     public string Key { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
     public bool IsCommented { get; set; }
+
+    internal IniLine Clone() => (IniLine)MemberwiseClone();
 
     public string Format()
     {
@@ -40,6 +43,7 @@ public sealed partial class StyleIniDocument
     // TVTest's CIniFile::Open supports UTF-16 LE BOM (and CP_ACP), not UTF-8 BOM
     public Encoding Encoding { get; private set; } = Encoding.Unicode;
     public string LineEnding { get; private set; } = "\r\n";
+    private bool _endsWithNewline = true;
     public List<IniLine> Lines { get; } = [];
     public string OriginalContent { get; private set; } = string.Empty;
 
@@ -50,6 +54,16 @@ public sealed partial class StyleIniDocument
         var snapshot = Parse(text);
         Lines.Clear();
         Lines.AddRange(snapshot.Lines);
+        LineEnding = snapshot.LineEnding;
+        _endsWithNewline = snapshot._endsWithNewline;
+    }
+
+    internal IReadOnlyList<IniLine> CaptureLines() => Lines.Select(line => line.Clone()).ToArray();
+
+    internal void RestoreLines(IReadOnlyList<IniLine> snapshot)
+    {
+        Lines.Clear();
+        Lines.AddRange(snapshot.Select(line => line.Clone()));
     }
 
     public static StyleIniDocument Load(string path)
@@ -82,18 +96,22 @@ public sealed partial class StyleIniDocument
             LineEnding = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"
         };
 
-        var normalized = text.Replace("\r\n", "\n");
-        var rawLines = normalized.Split('\n');
-        // Keep trailing empty line behavior consistent
-        if (rawLines.Length > 0 && rawLines[^1] == string.Empty && normalized.EndsWith('\n'))
-        {
-            rawLines = rawLines[..^1];
-        }
+        doc._endsWithNewline = text.EndsWith('\n');
+        var rawLines = Regex.Matches(text, @"([^\n]*)(\n|$)");
 
         string currentSection = string.Empty;
 
-        foreach (var raw in rawLines)
+        foreach (Match match in rawLines)
         {
+            if (match.Length == 0)
+                continue;
+            var raw = match.Groups[1].Value;
+            var terminator = match.Groups[2].Value;
+            if (terminator.Length != 0 && raw.EndsWith('\r'))
+            {
+                raw = raw[..^1];
+                terminator = "\r\n";
+            }
             var trimmed = raw.Trim();
             if (trimmed.Length == 0)
             {
@@ -101,6 +119,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Blank,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection
                 });
                 continue;
@@ -114,6 +133,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Section,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection
                 });
                 continue;
@@ -126,6 +146,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Comment,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection
                 });
                 continue;
@@ -140,6 +161,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Entry,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection,
                     Key = entryMatch.Groups[1].Value.Trim(),
                     Value = entryMatch.Groups[2].Value,
@@ -152,6 +174,7 @@ public sealed partial class StyleIniDocument
             {
                 Kind = IniLineKind.Comment,
                 RawText = raw,
+                Terminator = terminator,
                 Section = currentSection
             });
         }
@@ -186,6 +209,7 @@ public sealed partial class StyleIniDocument
     {
         var activeMatches = new List<IniLine>();
         IniLine? firstCommented = null;
+        IniLine? firstMatch = null;
 
         foreach (var line in Lines)
         {
@@ -193,6 +217,7 @@ public sealed partial class StyleIniDocument
                 string.Equals(line.Section, section, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(line.Key, key, StringComparison.OrdinalIgnoreCase))
             {
+                firstMatch ??= line;
                 if (!line.IsCommented)
                     activeMatches.Add(line);
                 else
@@ -210,8 +235,9 @@ public sealed partial class StyleIniDocument
                     m.IsCommented = true;
                     m.RawText = m.Format();
                 }
-                activeMatches[0].Value = value;
-                activeMatches[0].RawText = activeMatches[0].Format();
+                // GetEntry returns the first commented match when none are active.
+                firstMatch!.Value = value;
+                firstMatch.RawText = firstMatch.Format();
                 return;
             }
 
@@ -388,10 +414,12 @@ public sealed partial class StyleIniDocument
     public string ToText()
     {
         var sb = new StringBuilder();
-        foreach (var line in Lines)
+        for (int i = 0; i < Lines.Count; i++)
         {
-            sb.Append(line.Format());
-            sb.Append(LineEnding);
+            var line = Lines[i];
+            sb.Append(line.RawText);
+            if (i < Lines.Count - 1 || _endsWithNewline)
+                sb.Append(string.IsNullOrEmpty(line.Terminator) ? LineEnding : line.Terminator);
         }
         return sb.ToString();
     }
@@ -400,15 +428,28 @@ public sealed partial class StyleIniDocument
     {
         var targetPath = path ?? FilePath ?? throw new InvalidOperationException("保存先パスが指定されていません。");
 
+        var content = ToText();
+        var saveEncoding = (Encoding)Encoding.Clone();
+        saveEncoding.EncoderFallback = EncoderFallback.ExceptionFallback;
+        byte[] body;
+        try
+        {
+            body = saveEncoding.GetBytes(content);
+        }
+        catch (EncoderFallbackException) when (saveEncoding.CodePage == 932)
+        {
+            // TVTest supports UTF-16 LE with BOM, including characters absent from CP932.
+            saveEncoding = new UnicodeEncoding(false, true, true);
+            body = saveEncoding.GetBytes(content);
+        }
+        var preamble = saveEncoding.GetPreamble();
+
         if (createBackup && File.Exists(targetPath))
         {
             var backupPath = targetPath + ".bak";
             File.Copy(targetPath, backupPath, overwrite: true);
         }
 
-        var content = ToText();
-        var preamble = Encoding.GetPreamble();
-        var body = Encoding.GetBytes(content);
         using (var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
             if (preamble.Length > 0)
@@ -417,6 +458,7 @@ public sealed partial class StyleIniDocument
         }
 
         FilePath = targetPath;
+        Encoding = saveEncoding;
         OriginalContent = content;
     }
 

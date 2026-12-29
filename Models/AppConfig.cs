@@ -58,7 +58,19 @@ public sealed class AppConfig
             if (File.Exists(path))
             {
                 var json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                var config = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                config.Profiles ??= [];
+                config.Profiles.RemoveAll(p => p is null || string.IsNullOrWhiteSpace(p.FilePath));
+                config.CustomPresets ??= [];
+                config.CustomPresets.RemoveAll(p => p is null);
+                foreach (var preset in config.CustomPresets)
+                {
+                    preset.Name ??= string.Empty;
+                    preset.Description ??= string.Empty;
+                    preset.Entries ??= [];
+                    preset.Entries.RemoveAll(e => e is null || string.IsNullOrWhiteSpace(e.Section) || string.IsNullOrWhiteSpace(e.Key) || e.Value is null);
+                }
+                return config;
             }
         }
         catch

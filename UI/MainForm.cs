@@ -844,7 +844,7 @@ public sealed class MainForm : Form
             var keySet = new HashSet<string>(_selectedDesignElement.RelatedKeys, StringComparer.OrdinalIgnoreCase);
             fields.AddRange(StyleSchema.Definitions.Where(d => keySet.Contains(d.Key)));
         }
-        else if (_selectedCategory == CustomCategoryTag)
+        else if (_selectedCategory == CustomCategoryTag && !hasQuery)
         {
             foreach (var u in GetUnknownEntries())
             {
@@ -986,7 +986,15 @@ public sealed class MainForm : Form
 
                 var match = field.EnumOptions.FirstOrDefault(o =>
                     string.Equals(o.RawValue, currentRaw.Trim(), StringComparison.OrdinalIgnoreCase));
-                combo.Value = (match ?? field.EnumOptions[0]).DisplayName;
+                if (match is null)
+                {
+                    var unknownDisplay = $"(未定義) {currentRaw}";
+                    combo.Items.Add(unknownDisplay);
+                    combo.Tag = currentRaw;
+                    combo.Value = unknownDisplay;
+                }
+                else
+                    combo.Value = match.DisplayName;
                 row.Cells[ColValue] = combo;
 
                 row.Cells[ColUnit].Value = "";
@@ -1041,7 +1049,7 @@ public sealed class MainForm : Form
             case StyleValueKind.Enum:
             {
                 var match = field.EnumOptions.FirstOrDefault(o => o.DisplayName == valStr);
-                return match?.RawValue ?? field.DefaultRawValue;
+                return match?.RawValue ?? (row.Cells[ColValue].Tag as string) ?? field.DefaultRawValue;
             }
 
             case StyleValueKind.Dimension:
@@ -1091,7 +1099,9 @@ public sealed class MainForm : Form
 
         if (e.ColumnIndex is ColEnabled or ColValue or ColUnit)
         {
-            var rawValue = ReadRawValueFromRow(row, field);
+            var prev = _doc.GetEntry(field.Section, field.Key);
+            var prevVal = prev.IsPresent ? prev.Value : field.DefaultRawValue;
+            var rawValue = e.ColumnIndex == ColEnabled ? prevVal : ReadRawValueFromRow(row, field);
 
             var before = _doc.ToText();
             _doc.SetEntry(field.Section, field.Key, enabled, rawValue, field.Description);
@@ -1116,7 +1126,19 @@ public sealed class MainForm : Form
             UpdateStatusBar();
             UpdateUndoRedoUi();
             _previewCanvas.RefreshPreview();
+            if (!enabled)
+                RefreshEnabledFilterAfterEdit();
         }
+    }
+
+    private void RefreshEnabledFilterAfterEdit()
+    {
+        if (_onlyEnabledCheck.Checked && IsHandleCreated)
+            BeginInvoke(() =>
+            {
+                if (!IsDisposed && _onlyEnabledCheck.Checked)
+                    RebuildGridRows();
+            });
     }
 
     private void OnGridCellContentClick(object? sender, DataGridViewCellEventArgs e)
@@ -1147,6 +1169,7 @@ public sealed class MainForm : Form
         UpdateStatusBar();
         UpdateUndoRedoUi();
         _previewCanvas.RefreshPreview();
+        RefreshEnabledFilterAfterEdit();
     }
 
     private void OnGridSelectionChanged(object? sender, EventArgs e)
@@ -1250,6 +1273,8 @@ public sealed class MainForm : Form
 
     private bool ConfirmDiscardIfDirty()
     {
+        if (!_grid.EndEdit())
+            return false;
         if (!_doc.IsDirty)
             return true;
 
@@ -1276,6 +1301,7 @@ public sealed class MainForm : Form
 
         try
         {
+            path = Path.GetFullPath(path);
             _doc = StyleIniDocument.Load(path);
             _undoManager.Clear();
             _companionColors = TVTestColorScheme.LoadFromCompanionIni(path);
@@ -1530,7 +1556,7 @@ public sealed class MainForm : Form
         {
             var res = MessageBox.Show(
                 this,
-                "現在のファイルに未保存の変更があります。比較前に保存しますか？",
+                "現在のファイルに未保存の変更があります。比較前に保存しますか？\n\n「いいえ」を選ぶと、比較は保存済みの内容で行われ、現在のファイルへの同期はできません。",
                 "確認",
                 MessageBoxButtons.YesNoCancel,
                 MessageBoxIcon.Question);
@@ -1540,7 +1566,8 @@ public sealed class MainForm : Form
                 return;
         }
 
-        using var dlg = new DiffSyncDialog(_config, _doc.FilePath);
+        var protectedPath = _doc.IsDirty ? _doc.FilePath : null;
+        using var dlg = new DiffSyncDialog(_config, _doc.FilePath, protectedPath);
         dlg.ShowDialog(this);
 
         if (!string.IsNullOrEmpty(_doc.FilePath) && dlg.ModifiedFilePaths.Contains(_doc.FilePath))

@@ -63,13 +63,16 @@ public sealed partial class PreviewCanvas : Control
         set
         {
             int clamped = Math.Clamp(value, 100, 300);
-            if (_zoomPercent == clamped)
+            // The drag start point is in logical coordinates, which depend on the zoom
+            if (_zoomPercent == clamped || IsDragging)
                 return;
             _zoomPercent = clamped;
             Invalidate();
             ZoomChanged?.Invoke(this, _zoomPercent);
         }
     }
+
+    public bool IsDragging => _dragSession is not null;
 
     private float ZoomScale => _zoomPercent / 100f;
 

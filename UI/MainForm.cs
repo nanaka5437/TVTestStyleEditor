@@ -986,7 +986,15 @@ public sealed class MainForm : Form
 
                 var match = field.EnumOptions.FirstOrDefault(o =>
                     string.Equals(o.RawValue, currentRaw.Trim(), StringComparison.OrdinalIgnoreCase));
-                combo.Value = (match ?? field.EnumOptions[0]).DisplayName;
+                if (match is null)
+                {
+                    var unknownDisplay = $"(未定義) {currentRaw}";
+                    combo.Items.Add(unknownDisplay);
+                    combo.Tag = currentRaw;
+                    combo.Value = unknownDisplay;
+                }
+                else
+                    combo.Value = match.DisplayName;
                 row.Cells[ColValue] = combo;
 
                 row.Cells[ColUnit].Value = "";
@@ -1041,7 +1049,7 @@ public sealed class MainForm : Form
             case StyleValueKind.Enum:
             {
                 var match = field.EnumOptions.FirstOrDefault(o => o.DisplayName == valStr);
-                return match?.RawValue ?? field.DefaultRawValue;
+                return match?.RawValue ?? (row.Cells[ColValue].Tag as string) ?? field.DefaultRawValue;
             }
 
             case StyleValueKind.Dimension:
@@ -1093,7 +1101,7 @@ public sealed class MainForm : Form
         {
             var prev = _doc.GetEntry(field.Section, field.Key);
             var prevVal = prev.IsPresent ? prev.Value : field.DefaultRawValue;
-            var rawValue = ReadRawValueFromRow(row, field);
+            var rawValue = e.ColumnIndex == ColEnabled ? prevVal : ReadRawValueFromRow(row, field);
 
             _doc.SetEntry(field.Section, field.Key, enabled, rawValue, field.Description);
             _undoManager.Record(

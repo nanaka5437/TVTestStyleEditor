@@ -485,12 +485,15 @@ public sealed class MainForm : Form
         var saveAsItem = new ToolStripMenuItem("名前を付けて保存(&A)...", null, (_, _) => SaveFileAs());
         var reloadItem = new ToolStripMenuItem("再読み込み(&R)", null, (_, _) => ReloadCurrentFile()) { ShortcutKeys = Keys.F5 };
         var previewDiffItem = new ToolStripMenuItem("未保存の変更差分を確認(&P)...", null, (_, _) => ShowUnsavedDiff());
+        var launchTvTestItem = new ToolStripMenuItem("保存して TVTest を起動/再起動(&T)", null, (_, _) => SaveAndRestartTvTest()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.R };
         var exitItem = new ToolStripMenuItem("終了(&X)", null, (_, _) => Close());
 
         fileMenu.DropDownItems.AddRange([
             openItem, openFolderItem, newFromTemplateItem,
             new ToolStripSeparator(),
             saveItem, saveAsItem, reloadItem, previewDiffItem,
+            new ToolStripSeparator(),
+            launchTvTestItem,
             new ToolStripSeparator(),
             exitItem
         ]);
@@ -580,6 +583,7 @@ public sealed class MainForm : Form
         ts.Items.Add(new ToolStripButton("開く", null, (_, _) => OpenFileWithDialog()));
         ts.Items.Add(new ToolStripButton("保存", null, (_, _) => SaveCurrentFile()));
         ts.Items.Add(new ToolStripButton("変更差分", null, (_, _) => ShowUnsavedDiff()));
+        ts.Items.Add(new ToolStripButton("TVTest 起動/再起動", null, (_, _) => SaveAndRestartTvTest()));
         ts.Items.Add(new ToolStripSeparator());
 
         undoButton = new ToolStripButton("元に戻す", null, (_, _) => PerformUndo()) { Enabled = false };
@@ -1375,6 +1379,92 @@ public sealed class MainForm : Form
         if (string.IsNullOrEmpty(_doc.FilePath) || !File.Exists(_doc.FilePath))
             return;
         System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{_doc.FilePath}\"");
+    }
+
+    private void SaveAndRestartTvTest()
+    {
+        _grid.EndEdit();
+
+        if (string.IsNullOrEmpty(_doc.FilePath))
+        {
+            MessageBox.Show(this, "先に TVTest フォルダ内の TVTest.style.ini を開くか保存してください。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        if (_doc.IsDirty && !SaveCurrentFile())
+            return;
+
+        var dir = Path.GetDirectoryName(_doc.FilePath);
+        if (string.IsNullOrEmpty(dir))
+            return;
+
+        var tvTestExe = Path.Combine(dir, "TVTest.exe");
+        if (!File.Exists(tvTestExe))
+        {
+            MessageBox.Show(this, $"同じフォルダに TVTest.exe が見つかりませんでした。\n\n{tvTestExe}", "情報", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            // Close only TVTest.exe instances running from this exact folder
+            var running = System.Diagnostics.Process.GetProcessesByName("TVTest");
+            var matched = new List<System.Diagnostics.Process>();
+            foreach (var proc in running)
+            {
+                try
+                {
+                    var exePath = proc.MainModule?.FileName;
+                    if (!string.IsNullOrEmpty(exePath) &&
+                        string.Equals(exePath, tvTestExe, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.Add(proc);
+                    }
+                    else
+                    {
+                        proc.Dispose();
+                    }
+                }
+                catch
+                {
+                    proc.Dispose();
+                }
+            }
+
+            if (matched.Count > 0)
+            {
+                foreach (var proc in matched)
+                {
+                    proc.CloseMainWindow();
+                }
+                foreach (var proc in matched)
+                {
+                    if (!proc.WaitForExit(4000))
+                    {
+                        MessageBox.Show(
+                            this,
+                            "起動中の TVTest が終了しませんでした（録画中または確認ダイアログ表示中の可能性があります）。\n手動で終了後に再起動してください。",
+                            "再起動の中断",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        foreach (var p in matched) p.Dispose();
+                        return;
+                    }
+                    proc.Dispose();
+                }
+            }
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = tvTestExe,
+                WorkingDirectory = dir,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"TVTest の起動/再起動に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void OnDragDropFile(object? sender, DragEventArgs e)

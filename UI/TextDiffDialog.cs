@@ -2,6 +2,8 @@ namespace TVTestStyleEditor.UI;
 
 public sealed class TextDiffDialog : Form
 {
+    private readonly Font _monoFont;
+
     public TextDiffDialog(string title, IReadOnlyList<string> diffLines, bool showSaveButton = true)
     {
         Text = title;
@@ -20,12 +22,13 @@ public sealed class TextDiffDialog : Form
                 : $"変更行: {diffLines.Count} 行（- 変更前 / + 変更後）"
         };
 
+        _monoFont = new Font("Consolas", 10f);
         var richText = new RichTextBox
         {
             Dock = DockStyle.Fill,
             ReadOnly = true,
             WordWrap = false,
-            Font = new Font("Consolas", 10f),
+            Font = _monoFont,
             ScrollBars = RichTextBoxScrollBars.Both
         };
 
@@ -75,5 +78,12 @@ public sealed class TextDiffDialog : Form
         Controls.Add(richText);
         Controls.Add(infoLabel);
         Controls.Add(buttonPanel);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            _monoFont.Dispose();
+        base.Dispose(disposing);
     }
 }

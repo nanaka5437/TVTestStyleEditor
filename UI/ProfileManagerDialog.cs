@@ -121,7 +121,8 @@ public sealed class ProfileManagerDialog : Form
             return;
 
         var iniPath = Path.Combine(dlg.SelectedPath, "TVTest.style.ini");
-        if (!File.Exists(iniPath))
+        bool needsCreate = !File.Exists(iniPath);
+        if (needsCreate)
         {
             var create = MessageBox.Show(
                 this,
@@ -131,13 +132,38 @@ public sealed class ProfileManagerDialog : Form
                 MessageBoxIcon.Question);
             if (create != DialogResult.Yes)
                 return;
-
-            var doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText, iniPath);
-            doc.Save(iniPath, createBackup: false);
         }
 
-        var defaultName = new DirectoryInfo(dlg.SelectedPath).Name;
-        AddProfile(defaultName, iniPath);
+        if (_config.Profiles.Any(p => string.Equals(p.FilePath, iniPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            MessageBox.Show(this, "このファイルはすでに登録されています。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var dirName = new DirectoryInfo(dlg.SelectedPath).Name;
+        var defaultName = string.IsNullOrEmpty(dirName) ? iniPath : dirName;
+        var name = PromptInput("プロファイル名", "表示名を入力してください:", defaultName);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        if (needsCreate)
+        {
+            try
+            {
+                var doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText, iniPath);
+                doc.Save(iniPath, createBackup: false);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"TVTest.style.ini の作成に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
+
+        _config.Profiles.Add(new ProfileEntry { Name = name.Trim(), FilePath = iniPath });
+        _config.Save();
+        Changed = true;
+        RefreshList(_config.Profiles.Count - 1);
     }
 
     private void AddByFile()
@@ -150,8 +176,9 @@ public sealed class ProfileManagerDialog : Form
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
 
-        var dirName = Path.GetFileName(Path.GetDirectoryName(dlg.FileName)) ?? Path.GetFileName(dlg.FileName);
-        AddProfile(dirName, dlg.FileName);
+        var dirName = Path.GetFileName(Path.GetDirectoryName(dlg.FileName));
+        var defaultName = string.IsNullOrEmpty(dirName) ? Path.GetFileName(dlg.FileName) : dirName;
+        AddProfile(defaultName, dlg.FileName);
     }
 
     private void AddProfile(string defaultName, string filePath)

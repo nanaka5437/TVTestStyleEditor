@@ -84,6 +84,19 @@ public sealed partial class PreviewCanvas : Control
             (int)Math.Round((pt.Y - cy) / s + cy));
     }
 
+    private Point LogicalToClient(Point pt)
+    {
+        if (_zoomPercent == 100)
+            return pt;
+
+        float cx = Width / 2f;
+        float cy = (Height + 22) / 2f;
+        float s = ZoomScale;
+        return new Point(
+            (int)Math.Round((pt.X - cx) * s + cx),
+            (int)Math.Round((pt.Y - cy) * s + cy));
+    }
+
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public PreviewScene Scene
     {
@@ -92,6 +105,7 @@ public sealed partial class PreviewCanvas : Control
         {
             if (_scene == value)
                 return;
+            CancelOrCommitActiveDrag(commit: false);
             _scene = value;
             _selectedElementId = null;
             _hoveredElementId = null;
@@ -137,6 +151,7 @@ public sealed partial class PreviewCanvas : Control
 
     public void SetDocument(StyleIniDocument doc, TVTestColorScheme colors)
     {
+        CancelOrCommitActiveDrag(commit: false);
         _doc = doc;
         _colors = colors;
         Invalidate();
@@ -232,14 +247,15 @@ public sealed partial class PreviewCanvas : Control
         var r = el.Bounds;
         const int hs = 8;
 
+        // Yield BottomRight first so diagonal resize is reachable on small elements
+        if ((b.WidthKey is not null || b.RightKey is not null) && (b.HeightKey is not null || b.BottomKey is not null))
+            yield return (DragHandleKind.BottomRight, new Rectangle(r.Right - hs / 2, r.Bottom - hs / 2, hs, hs));
+
         if (b.WidthKey is not null || b.RightKey is not null)
             yield return (DragHandleKind.Right, new Rectangle(r.Right - hs / 2, r.Top + r.Height / 2 - hs / 2, hs, hs));
 
         if (b.HeightKey is not null || b.BottomKey is not null)
             yield return (DragHandleKind.Bottom, new Rectangle(r.Left + r.Width / 2 - hs / 2, r.Bottom - hs / 2, hs, hs));
-
-        if ((b.WidthKey is not null || b.RightKey is not null) && (b.HeightKey is not null || b.BottomKey is not null))
-            yield return (DragHandleKind.BottomRight, new Rectangle(r.Right - hs / 2, r.Bottom - hs / 2, hs, hs));
 
         if (b.LeftKey is not null)
             yield return (DragHandleKind.Left, new Rectangle(r.Left - hs / 2, r.Top + r.Height / 2 - hs / 2, hs, hs));
@@ -297,10 +313,11 @@ public sealed partial class PreviewCanvas : Control
             return;
         }
 
+        bool wasOverHandle = _hoveredHandle != DragHandleKind.None;
         _hoveredHandle = DragHandleKind.None;
         var hit = HitTest(pt);
         var nextId = hit?.Id;
-        if (nextId != _hoveredElementId)
+        if (wasOverHandle || nextId != _hoveredElementId)
         {
             _hoveredElementId = nextId;
             Cursor = hit is not null ? Cursors.Hand : Cursors.Default;
@@ -348,12 +365,34 @@ public sealed partial class PreviewCanvas : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || _dragSession is null)
+            return;
+
+        CancelOrCommitActiveDrag(commit: true);
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && _dragSession is not null)
+            CancelOrCommitActiveDrag(commit: true);
+    }
+
+    private void CancelOrCommitActiveDrag(bool commit)
+    {
         if (_dragSession is null)
             return;
 
         var session = _dragSession;
         _dragSession = null;
-        Capture = false;
+        if (Capture)
+            Capture = false;
+
+        if (!commit)
+        {
+            Invalidate();
+            return;
+        }
 
         var changes = new List<StyleKeyChange>();
         foreach (var kv in session.InitialKeys)
@@ -410,9 +449,11 @@ public sealed partial class PreviewCanvas : Control
         {
             var entry = _doc.GetEntry("Styles", key);
             var def = StyleSchema.Find("Styles", key);
-            var raw = entry.IsPresent ? entry.Value : (def?.DefaultRawValue ?? "0");
-            var (val, unit) = StyleSchema.ParseDimension(raw);
-            initial[key] = (entry.IsEnabled, raw, val, unit);
+            var oldRaw = entry.IsPresent ? entry.Value : (def?.DefaultRawValue ?? "0");
+            // Parse starting value from the currently rendered effective value
+            var effectiveRaw = entry.IsEnabled ? entry.Value : (def?.DefaultRawValue ?? oldRaw);
+            var (val, unit) = StyleSchema.ParseDimension(effectiveRaw);
+            initial[key] = (entry.IsEnabled, oldRaw, val, unit);
         }
 
         _dragSession = new ActiveDragSession
@@ -436,15 +477,19 @@ public sealed partial class PreviewCanvas : Control
 
         var statusParts = new List<string>();
 
-        void ApplyDelta(string key, int pixelDelta)
+        void ApplyDelta(string key, int pixelDelta, bool isMarginKey)
         {
             if (!s.InitialKeys.TryGetValue(key, out var init))
                 return;
 
+            int minVal = isMarginKey ? (b.MarginMinValue ?? b.MinValue) : b.MinValue;
+            int maxVal = isMarginKey ? (b.MarginMaxValue ?? b.MaxValue) : b.MaxValue;
+
             int unitDelta = StyleMetrics.FromPixels(pixelDelta, init.Unit, s.EffectiveDpi);
-            int nextVal = Math.Clamp(init.StartVal + unitDelta, b.MinValue, b.MaxValue);
+            int rawNext = init.StartVal + unitDelta;
             if (snap4)
-                nextVal = (int)Math.Round(nextVal / 4.0) * 4;
+                rawNext = (int)Math.Round(rawNext / 4.0) * 4;
+            int nextVal = Math.Clamp(rawNext, minVal, maxVal);
 
             var formatted = StyleSchema.FormatDimension(nextVal, init.Unit);
             var def = StyleSchema.Find("Styles", key);
@@ -454,18 +499,18 @@ public sealed partial class PreviewCanvas : Control
 
         if (s.Handle is DragHandleKind.Right or DragHandleKind.BottomRight)
         {
-            if (b.WidthKey is not null) ApplyDelta(b.WidthKey, dx);
-            else if (b.RightKey is not null) ApplyDelta(b.RightKey, dx);
+            if (b.WidthKey is not null) ApplyDelta(b.WidthKey, dx, isMarginKey: false);
+            else if (b.RightKey is not null) ApplyDelta(b.RightKey, b.InvertRight ? -dx : dx, isMarginKey: true);
         }
         if (s.Handle is DragHandleKind.Bottom or DragHandleKind.BottomRight)
         {
-            if (b.HeightKey is not null) ApplyDelta(b.HeightKey, dy);
-            else if (b.BottomKey is not null) ApplyDelta(b.BottomKey, dy);
+            if (b.HeightKey is not null) ApplyDelta(b.HeightKey, dy, isMarginKey: false);
+            else if (b.BottomKey is not null) ApplyDelta(b.BottomKey, b.InvertBottom ? -dy : dy, isMarginKey: true);
         }
         if (s.Handle == DragHandleKind.Left && b.LeftKey is not null)
-            ApplyDelta(b.LeftKey, dx);
+            ApplyDelta(b.LeftKey, dx, isMarginKey: true);
         if (s.Handle == DragHandleKind.Top && b.TopKey is not null)
-            ApplyDelta(b.TopKey, dy);
+            ApplyDelta(b.TopKey, dy, isMarginKey: true);
 
         s.LiveStatusText = string.Join("  |  ", statusParts);
         Invalidate();
@@ -528,6 +573,7 @@ public sealed partial class PreviewCanvas : Control
 
         DrawOverlays(g);
         g.Restore(state);
+        DrawSelectionTag(g);
         DrawHudInfo(g, metrics);
     }
 
@@ -581,6 +627,8 @@ public sealed partial class PreviewCanvas : Control
                 TopKey = "main-window.resizing-margin.top",
                 RightKey = "main-window.resizing-margin.right",
                 BottomKey = "main-window.resizing-margin.bottom",
+                InvertRight = true,
+                InvertBottom = true,
                 MinValue = 0,
                 MaxValue = 32
             }
@@ -592,7 +640,7 @@ public sealed partial class PreviewCanvas : Control
 
         using (var winPath = CreateRoundedRectPath(winRect, cornerRadius))
         {
-            var prevClip = g.Clip;
+            using var prevClip = g.Clip;
             g.SetClip(winPath, CombineMode.Intersect);
 
             using (var baseBrush = new SolidBrush(Color.FromArgb(0x12, 0x12, 0x16)))
@@ -680,6 +728,8 @@ public sealed partial class PreviewCanvas : Control
                 TopKey = "title-bar.padding.top",
                 RightKey = "title-bar.padding.right",
                 BottomKey = "title-bar.padding.bottom",
+                InvertRight = true,
+                InvertBottom = true,
                 MinValue = 0,
                 MaxValue = 32
             }
@@ -720,7 +770,9 @@ public sealed partial class PreviewCanvas : Control
                 LeftKey = "title-bar.icon.margin.left",
                 TopKey = "title-bar.icon.margin.top",
                 MinValue = 8,
-                MaxValue = 48
+                MaxValue = 48,
+                MarginMinValue = 0,
+                MarginMaxValue = 32
             }
         });
 
@@ -906,8 +958,10 @@ public sealed partial class PreviewCanvas : Control
             if (y + itemH > barRect.Bottom)
                 break;
 
-            var itemRect = new Rectangle(barRect.Left + 1, y, itemW, itemH);
-            var iconRect = new Rectangle(itemRect.Left + itemPad.Left, itemRect.Top + itemPad.Top, iconW, iconH);
+            int clampedItemW = Math.Min(itemW, barRect.Width - 2);
+            var itemRect = new Rectangle(barRect.Left + 1, y, clampedItemW, itemH);
+            int clampedIconW = Math.Max(4, Math.Min(iconW, clampedItemW - itemPad.Left - 1));
+            var iconRect = new Rectangle(itemRect.Left + itemPad.Left, itemRect.Top + itemPad.Top, clampedIconW, iconH);
             using (var pen = new Pen(_colors.SideBarIcon, 1.3f))
                 g.DrawRectangle(pen, iconRect);
 
@@ -1132,6 +1186,8 @@ public sealed partial class PreviewCanvas : Control
                 TopKey = "screen.margin.top",
                 RightKey = "screen.margin.right",
                 BottomKey = "screen.margin.bottom",
+                InvertRight = true,
+                InvertBottom = true,
                 MinValue = 0,
                 MaxValue = 48
             }
@@ -1266,18 +1322,28 @@ public sealed partial class PreviewCanvas : Control
                 g.DrawRectangle(handlePen, rect);
             }
         }
+    }
+
+    private void DrawSelectionTag(Graphics g)
+    {
+        var selected = _elements.FirstOrDefault(e => e.Id == _selectedElementId);
+        if (selected is null)
+            return;
 
         var tagText = _dragSession is not null && !string.IsNullOrEmpty(_dragSession.LiveStatusText)
             ? $"ドラッグ中: {_dragSession.LiveStatusText}  (Shift: 4刻み)"
             : $"{selected.DisplayName}  ({selected.Bounds.Width} × {selected.Bounds.Height} px)" +
               (selected.DragBinding?.HasAnyHandle == true ? "  [黄ハンドルでドラッグ調整可]" : "");
 
+        var clientTopLeft = LogicalToClient(new Point(selected.Bounds.Left, selected.Bounds.Top));
+        var clientBottomLeft = LogicalToClient(new Point(selected.Bounds.Left, selected.Bounds.Bottom));
+
         using var tagFont = new Font("Yu Gothic UI", 8.5f, FontStyle.Bold);
         var textSize = g.MeasureString(tagText, tagFont);
-        int tagX = Math.Clamp(selected.Bounds.Left, 8, Math.Max(8, Width - (int)textSize.Width - 16));
-        int tagY = selected.Bounds.Top - (int)textSize.Height - 8;
+        int tagX = Math.Clamp(clientTopLeft.X, 8, Math.Max(8, Width - (int)textSize.Width - 16));
+        int tagY = clientTopLeft.Y - (int)textSize.Height - 8;
         if (tagY < 24)
-            tagY = Math.Min(Height - (int)textSize.Height - 8, selected.Bounds.Bottom + 6);
+            tagY = Math.Clamp(clientBottomLeft.Y + 6, 24, Math.Max(24, Height - (int)textSize.Height - 8));
 
         var tagRect = new Rectangle(tagX, tagY, (int)textSize.Width + 10, (int)textSize.Height + 4);
         using (var tagBg = new SolidBrush(_dragSession is not null ? Color.FromArgb(235, 195, 120, 0) : Color.FromArgb(220, 0, 110, 185)))

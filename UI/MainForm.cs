@@ -1256,6 +1256,8 @@ public sealed class MainForm : Form
 
     private bool ConfirmDiscardIfDirty()
     {
+        if (!_grid.EndEdit())
+            return false;
         if (!_doc.IsDirty)
             return true;
 

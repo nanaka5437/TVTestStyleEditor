@@ -1436,6 +1436,12 @@ public sealed class MainForm : Form
         try
         {
             _doc.Save(_doc.FilePath, _config.CreateBackupOnSave);
+            // A file created from the template first exists on disk here, not in OpenFile
+            if (!string.Equals(_config.LastOpenedPath, _doc.FilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                _config.LastOpenedPath = _doc.FilePath;
+                _config.Save();
+            }
             UpdateStatusBar();
             return true;
         }

@@ -37,7 +37,8 @@ public sealed partial class StyleIniDocument
     private static readonly Regex EntryRegex = MyEntryRegex();
 
     public string? FilePath { get; private set; }
-    public Encoding Encoding { get; private set; } = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+    // TVTest's CIniFile::Open supports UTF-16 LE BOM (and CP_ACP), not UTF-8 BOM
+    public Encoding Encoding { get; private set; } = Encoding.Unicode;
     public string LineEnding { get; private set; } = "\r\n";
     public List<IniLine> Lines { get; } = [];
     public string OriginalContent { get; private set; } = string.Empty;
@@ -61,7 +62,7 @@ public sealed partial class StyleIniDocument
     {
         var doc = Parse(templateText);
         doc.FilePath = filePath;
-        doc.Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        doc.Encoding = Encoding.Unicode;
         doc.OriginalContent = filePath is null ? string.Empty : doc.ToText();
         return doc;
     }
@@ -419,7 +420,15 @@ public sealed partial class StyleIniDocument
         }
 
         preambleLength = 0;
-        // Validate UTF-8 strictly; fallback to system ANSI (Shift-JIS on Japanese Windows)
+        // Pure ASCII files without BOM should default to CP932 (CP_ACP on Japanese Windows)
+        // because TVTest decodes BOM-less INI files with CP_ACP rather than UTF-8.
+        bool isAsciiOnly = bytes.All(b => b < 0x80);
+        if (isAsciiOnly)
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(932);
+        }
+
         try
         {
             var utf8Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

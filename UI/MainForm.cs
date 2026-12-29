@@ -513,7 +513,7 @@ public sealed class MainForm : Form
                 return;
             }
             var field = _visibleFields[grid.CurrentRow.Index];
-            bulkMarginsItem.Enabled = TryGetFourSidePrefix(field.Key, out _);
+            bulkMarginsItem.Enabled = TryGetFourSidePrefix(field.Key, out string _);
         };
         grid.ContextMenuStrip = ctxMenu;
         grid.CellMouseDown += (_, e) =>
@@ -1155,10 +1155,13 @@ public sealed class MainForm : Form
         {
             if (key.EndsWith(s, StringComparison.OrdinalIgnoreCase))
             {
-                prefix = key[..^s.Length];
-                int matches = suffixes.Count(sf => StyleSchema.Find("Styles", prefix + sf) is not null);
+                var candidate = key[..^s.Length];
+                int matches = suffixes.Count(sf => StyleSchema.Find("Styles", candidate + sf) is not null);
                 if (matches >= 2)
+                {
+                    prefix = candidate;
                     return true;
+                }
             }
         }
         prefix = string.Empty;

@@ -273,13 +273,14 @@ public sealed class DiffSyncDialog : Form
         _grid.Rows.Clear();
         foreach (var r in _rows)
         {
-            _grid.Rows.Add(
+            int rowIdx = _grid.Rows.Add(
                 r.Selected,
                 $"[{r.Section}]",
                 r.Key,
                 FormatState(r.Left),
                 FormatState(r.Right),
                 r.Status);
+            _grid.Rows[rowIdx].Tag = r;
         }
 
         _summaryLabel.Text = $"表示項目: {_rows.Count} 件";
@@ -307,33 +308,17 @@ public sealed class DiffSyncDialog : Form
             return;
 
         _grid.EndEdit();
-        var sourceDoc = leftToRight ? _leftDoc : _rightDoc;
         var targetDoc = leftToRight ? _rightDoc : _leftDoc;
         var targetPath = targetDoc.FilePath!;
 
-        int count = 0;
-        for (int i = 0; i < _grid.Rows.Count && i < _rows.Count; i++)
+        var selectedItems = new List<DiffRow>();
+        foreach (DataGridViewRow gridRow in _grid.Rows)
         {
-            if (_grid.Rows[i].Cells[0].Value is not true)
-                continue;
-
-            var item = _rows[i];
-            var srcState = leftToRight ? item.Left : item.Right;
-            var def = StyleSchema.Find(item.Section, item.Key);
-            var valueToWrite = srcState.IsPresent
-                ? srcState.Value
-                : (def?.DefaultRawValue ?? string.Empty);
-
-            targetDoc.SetEntry(
-                item.Section,
-                item.Key,
-                enabled: srcState.IsEnabled,
-                value: valueToWrite,
-                commentAbove: def?.Description);
-            count++;
+            if (gridRow.Cells[0].Value is true && gridRow.Tag is DiffRow item)
+                selectedItems.Add(item);
         }
 
-        if (count == 0)
+        if (selectedItems.Count == 0)
         {
             MessageBox.Show(this, "コピーする項目を選択してください。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
@@ -342,7 +327,7 @@ public sealed class DiffSyncDialog : Form
         var dirLabel = leftToRight ? "左 → 右" : "右 → 左";
         var confirm = MessageBox.Show(
             this,
-            $"{count} 件の設定を {dirLabel} へコピーして保存しますか？\n\n保存先: {targetPath}",
+            $"{selectedItems.Count} 件の設定を {dirLabel} へコピーして保存しますか？\n\n保存先: {targetPath}",
             "同期の確認",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
@@ -352,13 +337,31 @@ public sealed class DiffSyncDialog : Form
 
         try
         {
+            foreach (var item in selectedItems)
+            {
+                var srcState = leftToRight ? item.Left : item.Right;
+                var def = StyleSchema.Find(item.Section, item.Key);
+                var valueToWrite = srcState.IsPresent
+                    ? srcState.Value
+                    : (def?.DefaultRawValue ?? string.Empty);
+
+                targetDoc.SetEntry(
+                    item.Section,
+                    item.Key,
+                    enabled: srcState.IsEnabled,
+                    value: valueToWrite,
+                    commentAbove: def?.Description);
+            }
+
             targetDoc.Save(targetPath, _config.CreateBackupOnSave);
             ModifiedFilePaths.Add(targetPath);
             CompareFiles();
-            MessageBox.Show(this, $"{count} 件を同期して保存しました。", "完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, $"{selectedItems.Count} 件を同期して保存しました。", "完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
+            // Reload files so in-memory documents don't retain unsaved mutations on failure
+            CompareFiles();
             MessageBox.Show(this, $"保存に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

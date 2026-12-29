@@ -1,16 +1,6 @@
 namespace TVTestStyleEditor.Models;
 
-public sealed record StyleKeyChange(
-    string Section,
-    string Key,
-    bool OldEnabled,
-    string OldValue,
-    bool NewEnabled,
-    string NewValue,
-    string? CommentAbove = null,
-    bool OldPresent = true);
-
-public sealed record UndoAction(string Description, IReadOnlyList<StyleKeyChange> Changes);
+public sealed record UndoAction(string Description, string Before, string After);
 
 public sealed class UndoManager
 {
@@ -22,15 +12,12 @@ public sealed class UndoManager
     public string? NextUndoDescription => _undoStack.Count > 0 ? _undoStack.Peek().Description : null;
     public string? NextRedoDescription => _redoStack.Count > 0 ? _redoStack.Peek().Description : null;
 
-    public void Record(string description, IReadOnlyList<StyleKeyChange> changes)
+    public void Record(string description, string before, string after)
     {
-        var effective = changes
-            .Where(c => c.OldEnabled != c.NewEnabled || !string.Equals(c.OldValue, c.NewValue, StringComparison.Ordinal))
-            .ToList();
-        if (effective.Count == 0)
+        if (string.Equals(before, after, StringComparison.Ordinal))
             return;
 
-        _undoStack.Push(new UndoAction(description, effective));
+        _undoStack.Push(new UndoAction(description, before, after));
         _redoStack.Clear();
     }
 
@@ -40,14 +27,7 @@ public sealed class UndoManager
             return null;
 
         var action = _undoStack.Pop();
-        for (int i = action.Changes.Count - 1; i >= 0; i--)
-        {
-            var c = action.Changes[i];
-            if (!c.OldPresent)
-                doc.RemoveEntry(c.Section, c.Key, c.CommentAbove);
-            else
-                doc.SetEntry(c.Section, c.Key, c.OldEnabled, c.OldValue, c.CommentAbove);
-        }
+        doc.RestoreText(action.Before);
         _redoStack.Push(action);
         return action;
     }
@@ -58,8 +38,7 @@ public sealed class UndoManager
             return null;
 
         var action = _redoStack.Pop();
-        foreach (var c in action.Changes)
-            doc.SetEntry(c.Section, c.Key, c.NewEnabled, c.NewValue, c.CommentAbove);
+        doc.RestoreText(action.After);
         _undoStack.Push(action);
         return action;
     }

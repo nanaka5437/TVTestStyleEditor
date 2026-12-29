@@ -45,6 +45,13 @@ public sealed partial class StyleIniDocument
 
     public bool IsDirty => ToText() != OriginalContent;
 
+    internal void RestoreText(string text)
+    {
+        var snapshot = Parse(text);
+        Lines.Clear();
+        Lines.AddRange(snapshot.Lines);
+    }
+
     public static StyleIniDocument Load(string path)
     {
         var bytes = File.ReadAllBytes(path);

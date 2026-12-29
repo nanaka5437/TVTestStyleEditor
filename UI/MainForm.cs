@@ -181,7 +181,7 @@ public sealed class MainForm : Form
         };
         _previewCanvas.DragEditCommitted += (_, action) =>
         {
-            _undoManager.Record(action.Description, action.Changes);
+            _undoManager.Record(action.Description, action.Before, action.After);
             RebuildGridRows();
             UpdateCategoryTreeCountsInPlace();
             UpdateStatusBar();
@@ -1091,14 +1091,13 @@ public sealed class MainForm : Form
 
         if (e.ColumnIndex is ColEnabled or ColValue or ColUnit)
         {
-            var prev = _doc.GetEntry(field.Section, field.Key);
-            var prevVal = prev.IsPresent ? prev.Value : field.DefaultRawValue;
             var rawValue = ReadRawValueFromRow(row, field);
 
+            var before = _doc.ToText();
             _doc.SetEntry(field.Section, field.Key, enabled, rawValue, field.Description);
             _undoManager.Record(
                 $"{field.Key} の変更",
-                [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, enabled, rawValue, field.Description, prev.IsPresent)]);
+                before, _doc.ToText());
 
             _suppressEvents = true;
             row.Cells[ColKey].Style.Font = enabled ? _boldCellFont : _regularCellFont;
@@ -1131,9 +1130,6 @@ public sealed class MainForm : Form
         var field = _visibleFields[e.RowIndex];
         var row = _grid.Rows[e.RowIndex];
 
-        var prev = _doc.GetEntry(field.Section, field.Key);
-        var prevVal = prev.IsPresent ? prev.Value : field.DefaultRawValue;
-
         _suppressEvents = true;
         _grid.EndEdit();
         row.Cells[ColEnabled].Value = false;
@@ -1142,10 +1138,11 @@ public sealed class MainForm : Form
         ConfigureValueAndUnitCells(row, field, field.DefaultRawValue, unitDisplayList);
         _suppressEvents = false;
 
+        var before = _doc.ToText();
         _doc.SetEntry(field.Section, field.Key, enabled: false, value: field.DefaultRawValue);
         _undoManager.Record(
             $"{field.Key} をデフォルトに戻す",
-            [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, false, field.DefaultRawValue, field.Description, prev.IsPresent)]);
+            before, _doc.ToText());
         UpdateCategoryTreeCountsInPlace();
         UpdateStatusBar();
         UpdateUndoRedoUi();
@@ -1199,17 +1196,14 @@ public sealed class MainForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ResultValues.Count == 0)
             return;
 
-        var changes = new List<StyleKeyChange>();
+        var before = _doc.ToText();
         foreach (var kv in dlg.ResultValues)
         {
-            var prev = _doc.GetEntry("Styles", kv.Key);
             var def = StyleSchema.Find("Styles", kv.Key);
-            var prevVal = prev.IsPresent ? prev.Value : (def?.DefaultRawValue ?? "0");
             _doc.SetEntry("Styles", kv.Key, enabled: true, value: kv.Value, commentAbove: def?.Description);
-            changes.Add(new StyleKeyChange("Styles", kv.Key, prev.IsEnabled, prevVal, true, kv.Value, def?.Description, prev.IsPresent));
         }
 
-        _undoManager.Record($"4方向一括設定: {prefix}", changes);
+        _undoManager.Record($"4方向一括設定: {prefix}", before, _doc.ToText());
         RebuildGridRows();
         UpdateCategoryTreeCountsInPlace();
         UpdateStatusBar();
@@ -1513,18 +1507,15 @@ public sealed class MainForm : Form
             return;
 
         var preset = dlg.SelectedPresetToApply;
-        var changes = new List<StyleKeyChange>();
+        var before = _doc.ToText();
 
         foreach (var e in preset.Entries)
         {
-            var prev = _doc.GetEntry(e.Section, e.Key);
             var def = StyleSchema.Find(e.Section, e.Key);
-            var prevVal = prev.IsPresent ? prev.Value : (def?.DefaultRawValue ?? string.Empty);
             _doc.SetEntry(e.Section, e.Key, enabled: true, value: e.Value, commentAbove: def?.Description);
-            changes.Add(new StyleKeyChange(e.Section, e.Key, prev.IsEnabled, prevVal, true, e.Value, def?.Description, prev.IsPresent));
         }
 
-        _undoManager.Record($"プリセット適用: {preset.Name}", changes);
+        _undoManager.Record($"プリセット適用: {preset.Name}", before, _doc.ToText());
         RefreshCategoryTree();
         RebuildGridRows();
         UpdateStatusBar();

@@ -21,6 +21,7 @@ public sealed partial class PreviewCanvas : Control
         public required DesignElement Element { get; init; }
         public required DragHandleKind Handle { get; init; }
         public required Point StartMouse { get; init; }
+        public required string InitialText { get; init; }
         public required int EffectiveDpi { get; init; }
         public required Dictionary<string, (bool OldPresent, bool OldEnabled, string OldRaw, int StartVal, string Unit)> InitialKeys { get; init; }
         public string LiveStatusText { get; set; } = string.Empty;
@@ -394,28 +395,9 @@ public sealed partial class PreviewCanvas : Control
             return;
         }
 
-        var changes = new List<StyleKeyChange>();
-        foreach (var kv in session.InitialKeys)
-        {
-            var cur = _doc.GetEntry("Styles", kv.Key);
-            var def = StyleSchema.Find("Styles", kv.Key);
-            changes.Add(new StyleKeyChange(
-                "Styles",
-                kv.Key,
-                kv.Value.OldEnabled,
-                kv.Value.OldRaw,
-                cur.IsEnabled,
-                cur.IsPresent ? cur.Value : (def?.DefaultRawValue ?? ""),
-                def?.Description,
-                kv.Value.OldPresent));
-        }
-
-        var effective = changes
-            .Where(c => c.OldEnabled != c.NewEnabled || !string.Equals(c.OldValue, c.NewValue, StringComparison.Ordinal))
-            .ToList();
-
-        if (effective.Count > 0)
-            DragEditCommitted?.Invoke(this, new UndoAction($"ドラッグ調整: {session.Element.DisplayName}", effective));
+        var after = _doc.ToText();
+        if (session.InitialText != after)
+            DragEditCommitted?.Invoke(this, new UndoAction($"ドラッグ調整: {session.Element.DisplayName}", session.InitialText, after));
 
         Invalidate();
     }
@@ -462,6 +444,7 @@ public sealed partial class PreviewCanvas : Control
             Element = element,
             Handle = handle,
             StartMouse = startMouse,
+            InitialText = _doc.ToText(),
             EffectiveDpi = metrics.EffectiveDpi,
             InitialKeys = initial
         };

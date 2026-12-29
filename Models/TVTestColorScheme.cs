@@ -189,16 +189,7 @@ public sealed class TVTestColorScheme
     {
         var result = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
         var bytes = File.ReadAllBytes(iniPath);
-        string text;
-        try
-        {
-            text = new UTF8Encoding(false, true).GetString(bytes);
-        }
-        catch
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            text = Encoding.GetEncoding(932).GetString(bytes);
-        }
+        string text = DecodeIniBytes(bytes);
 
         string section = string.Empty;
         foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
@@ -228,6 +219,26 @@ public sealed class TVTestColorScheme
         }
 
         return result;
+    }
+
+    private static string DecodeIniBytes(byte[] bytes)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+
+        try
+        {
+            return new UTF8Encoding(false, true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(932).GetString(bytes);
+        }
     }
 
     private static bool TryGet(Dictionary<string, Color> map, string key, out Color color)

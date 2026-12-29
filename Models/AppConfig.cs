@@ -29,9 +29,11 @@ public sealed class AppConfig
         var portablePath = Path.Combine(appDir, "TVTestStyleEditor.config.json");
         try
         {
-            // Prefer portable config next to exe if writable
             if (File.Exists(portablePath))
+            {
+                using var fs = new FileStream(portablePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
                 return portablePath;
+            }
 
             var probe = Path.Combine(appDir, $".write_test_{Environment.ProcessId}");
             File.WriteAllText(probe, "");

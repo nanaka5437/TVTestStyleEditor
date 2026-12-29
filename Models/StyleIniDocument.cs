@@ -49,6 +49,15 @@ public sealed partial class StyleIniDocument
 
     public bool IsDirty => ToText() != OriginalContent;
 
+    internal void RestoreText(string text)
+    {
+        var snapshot = Parse(text);
+        Lines.Clear();
+        Lines.AddRange(snapshot.Lines);
+        LineEnding = snapshot.LineEnding;
+        _endsWithNewline = snapshot._endsWithNewline;
+    }
+
     internal IReadOnlyList<IniLine> CaptureLines() => Lines.Select(line => line.Clone()).ToArray();
 
     internal void RestoreLines(IReadOnlyList<IniLine> snapshot)

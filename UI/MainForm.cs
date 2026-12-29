@@ -1521,13 +1521,15 @@ public sealed class MainForm : Form
             return;
         }
 
+        _grid.EndEdit();
+        var unsavedWarning = _doc.IsDirty ? "\n\n※ 未保存の変更は破棄されます。" : string.Empty;
         var bakTime = File.GetLastWriteTime(bakPath);
         var res = MessageBox.Show(
             this,
-            $"直前のバックアップから復元して現在のファイルを上書きしますか？\n\nバックアップ: {bakPath}\n更新日時: {bakTime:yyyy/MM/dd HH:mm:ss}",
+            $"直前のバックアップから復元して現在のファイルを上書きしますか？\n\nバックアップ: {bakPath}\n更新日時: {bakTime:yyyy/MM/dd HH:mm:ss}{unsavedWarning}",
             "バックアップから復元",
             MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question);
+            _doc.IsDirty ? MessageBoxIcon.Warning : MessageBoxIcon.Question);
 
         if (res != DialogResult.Yes)
             return;

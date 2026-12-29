@@ -46,6 +46,10 @@ dotnet publish -c Release -o publish
 
 The standalone executable will be generated at `publish\TVTestStyleEditor.exe`.
 
+### Release
+
+Pushing a `v*` tag builds and publishes a GitHub release. The EXE version is set from the tag: `v20261229` gives product version `20261229` and file version `2026.12.29.0`. Use `v20261229.1` for another release on the same day; `v1.2.3` also works.
+
 ## Project Structure
 
 ```text

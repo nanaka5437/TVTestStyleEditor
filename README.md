@@ -1,70 +1,81 @@
 # TVTest Style Editor
 
-`TVTest.style.ini` を GUI で快適に編集・比較・同期するための Windows スタンドアロンツールです（.NET 11 / WinForms）。
+A standalone Windows GUI tool (.NET 11 / WinForms) for visually editing, previewing, comparing, and syncing `TVTest.style.ini` files.
 
-## 主な機能
+## Features
 
-- **コメント保持型の INI 編集**
-  - `TVTest.style.ini` の「先頭の `;` を外してデフォルト値を上書きする」仕様に対応しています。
-  - 既存のコメント、未知のキー（プラグイン独自キーなど）、文字コード（UTF-8 BOM 有無 / Shift-JIS）、改行コードを保持したまま保存します。
-- **高速な一覧表示・検索**
-  - 左ペインのカテゴリツリー（有効化件数バッジ付き）と、右ペインのダブルバッファリング対応 `DataGridView` により、300 項目以上の全件表示・検索・フィルタ（「有効（上書き中）のみ表示」）が高速に動作します。
-  - `main-window.corner.style` や `channel-osd.logo.effect` の選択肢ドロップダウン、数値＋単位（`なし (論理px)` / `px` / `pt` / `dp`）、`true`/`false` 選択に対応しています。
-- **Visual Studio デザイナー風のライブプレビュー＆直接編集**
-  - **全 5 シーン対応**: メインウィンドウ・パネル・OSD・EPG 番組表・ホーム/チャンネル選択画面のプレビューを切り替え可能（左ツリーや右グリッドの選択に合わせて自動切替）。
-  - **クリック選択＆Box Model 余白ガイド**: パーツをクリックすると右ペインが該当キーに自動絞り込みされ、margin（オレンジ）／padding（緑）を半透明オーバーレイで可視化します。
-  - **黄色ハンドルによるドラッグ直接編集**: 選択中パーツのハンドルをドラッグしてサイズ・余白をリアルタイム調整可能（`Shift` キー併用で 4 刻みスナップ）。
-  - **プレビューズーム（100%〜300%）**: `Ctrl + マウスホイール` または上部バーのズーム選択で拡大表示し、細かい余白やドラッグハンドルを操作しやすくできます。
-  - **Undo / Redo 対応**: 表編集・ドラッグ調整・一括設定・プリセット適用のすべてで `Ctrl+Z` / `Ctrl+Y` が使えます。
-  - **TVTest.ini 配色連動 & DPI 切替**: 同フォルダの `TVTest.ini` から `[ColorScheme]` を読み込み、100%〜200% DPI での見え方をその場で確認できます。
-- **複数環境のプロファイル管理・2ファイル比較同期・プリセット**
-  - 複数の TVTest フォルダ（例：`TVTest64bit` と `TVTest64bit TvtPlay`）をプロファイル登録して素早く切り替えられます。
-  - 2つの `TVTest.style.ini` の差分を一覧表示し、選択した項目を **左 → 右 / 右 → 左** へコピー同期できます。
-  - **プリセット適用 / 管理**: 標準プリセット（Win11 角丸・コンパクト・高 DPI 向け）や、現在の有効設定をカスタムプリセットとして保存・他環境へ適用できます。
-- **安全・便利な補助機能**
-  - **保存して TVTest を起動 / 再起動** (`Ctrl+Shift+R`): 同フォルダの `TVTest.exe` だけを終了して再起動し、変更をすぐ実機確認できます。
-  - **4方向余白の一括設定**: 右ペインの `.left/.top/.right/.bottom` 項目を右クリックして 4 方向をまとめて編集できます。
-  - 保存前の変更行差分プレビュー、保存時の `.bak` 自動バックアップ＆**ワンクリック復元**
-  - ファイル／TVTest フォルダのドラッグ＆ドロップ読み込み
-  - OS 設定に追従するダークモード対応（`OS設定に追従` / `ダークモード` / `ライトモード` 切替可）
+- **Comment-Preserving INI Editing**
+  - Fully supports `TVTest.style.ini`'s override model (uncommenting `;key=value` to override defaults, re-commenting to restore defaults).
+  - Preserves existing comments, unknown/plugin-specific keys, original file encoding (UTF-8 with/without BOM, Shift-JIS), and line endings.
+- **Fast Property Grid & Search**
+  - Left category tree with active-override count badges and a double-buffered `DataGridView` capable of displaying, searching, and filtering 300+ style entries instantaneously (including an "Enabled overrides only" filter).
+  - Typed editors for dimensions with units (`logical px` / `px` / `pt` / `dp`), integers, booleans (`true` / `false`), predefined enums (such as `main-window.corner.style` and `channel-osd.logo.effect`), and strings.
+- **Visual Studio Designer-Style Live Preview & Direct Editing**
+  - **5 Preview Scenes**: Main Window, Panel, OSD, EPG Program Guide, and Home / Channel Display — automatically switches scenes to match your selected category or key.
+  - **Click-to-Select & Box Model Guides**: Clicking any component filters the right property grid to its related keys and highlights `margin` (orange) and `padding` (green) overlays.
+  - **Direct Drag-Handle Editing**: Drag the yellow handles on selected elements to resize or adjust margins/padding in real time (hold `Shift` to snap in steps of 4).
+  - **Canvas Zoom (100%–300%)**: Zoom with `Ctrl + Mouse Wheel` or the zoom dropdown for precise handle and 1px border adjustments.
+  - **Undo / Redo**: Full `Ctrl+Z` / `Ctrl+Y` support across grid edits, canvas drags, bulk margin edits, and preset applications.
+  - **TVTest.ini Color Scheme & DPI Preview**: Automatically loads `[ColorScheme]` from the companion `TVTest.ini` in the same folder and previews 100%–200% DPI scaling.
+- **Multi-Environment Profiles, Diff Sync & Presets**
+  - Register multiple TVTest folders (e.g. `TVTest64bit` and `TVTest64bit TvtPlay`) and switch between them from the toolbar.
+  - **Compare & Sync**: View differences between two `TVTest.style.ini` files side-by-side and copy selected settings Left → Right or Right → Left.
+  - **Presets**: Apply built-in presets (Windows 11 Rounded Corners, Compact, High DPI / 4K) or save your currently active overrides as reusable custom presets.
+- **Safety & Productivity Helpers**
+  - **Save & Launch / Restart TVTest** (`Ctrl+Shift+R`): Saves changes and restarts only the `TVTest.exe` instance running from the same folder.
+  - **Bulk 4-Side Margin/Padding Editor**: Right-click any `.left`/`.top`/`.right`/`.bottom` key to edit all four sides at once.
+  - Unsaved text diff preview, automatic `.bak` backup on save, and one-click **Restore from `.bak`**.
+  - Drag-and-drop support for `TVTest.style.ini` files and TVTest folders.
+  - OS-following Dark Mode (`System` / `Dark` / `Light`).
 
-## 動作環境・ビルド方法
+## Requirements & Build
 
-- **開発 / ビルド環境**: .NET 11 SDK (`net11.0-windows`) / Windows 10・11
+- **Environment**: .NET 11 SDK (`net11.0-windows`) on Windows 10 / 11
 
-### ビルド
+### Build
 
 ```powershell
 dotnet build -c Release
 ```
 
-### 自己完結型 単一 EXE のパブリッシュ
+### Publish Self-Contained Single-File EXE
 
 ```powershell
 dotnet publish -c Release -o publish
 ```
 
-`publish\TVTestStyleEditor.exe` が生成されます。
+The standalone executable will be generated at `publish\TVTestStyleEditor.exe`.
 
-## 構成
+## Project Structure
 
 ```text
 TVTestStyleEditor/
+├── .github/workflows/
+│   └── release.yml             # Automated single-file EXE release workflow
 ├── Models/
-│   ├── AppConfig.cs         # プロファイル・テーマ設定の永続化
-│   ├── StyleIniDocument.cs  # コメント・文字コード保持型 INI パーサー
-│   └── StyleSchema.cs       # Template.style.ini からのスキーマ自動生成
+│   ├── AppConfig.cs            # Profile, preset, and theme persistence
+│   ├── DesignElement.cs        # Interactive preview element & drag bindings
+│   ├── StyleIniDocument.cs     # Comment- and encoding-preserving INI parser
+│   ├── StyleMetrics.cs         # TVTest-compatible DPI & unit conversion
+│   ├── StylePreset.cs          # Built-in and custom preset definitions
+│   ├── StyleSchema.cs          # Schema generator from Template.style.ini
+│   ├── TVTestColorScheme.cs    # Companion TVTest.ini [ColorScheme] loader
+│   └── UndoManager.cs          # Atomic Undo / Redo history stack
 ├── Resources/
-│   └── Template.style.ini   # TVTest 標準スタイル設定テンプレート (UTF-8)
+│   └── Template.style.ini      # Official TVTest style template (UTF-8)
 ├── UI/
-│   ├── MainForm.cs          # メイン画面
-│   ├── DiffSyncDialog.cs    # 2ファイル比較・同期ダイアログ
-│   ├── ProfileManagerDialog.cs # プロファイル管理ダイアログ
-│   └── TextDiffDialog.cs    # 未保存変更の差分プレビュー
+│   ├── BulkMarginsDialog.cs    # 4-side margin/padding bulk editor
+│   ├── DiffSyncDialog.cs       # Side-by-side file comparison & sync dialog
+│   ├── MainForm.cs             # 3-pane main designer window
+│   ├── PresetManagerDialog.cs  # Preset browser, saver & applier
+│   ├── PreviewCanvas.cs        # Interactive canvas, MainWindow scene & drag handles
+│   ├── PreviewCanvas.Scenes.cs # Panel, OSD, Program Guide & Home Display scenes
+│   ├── ProfileManagerDialog.cs # TVTest folder profile manager
+│   └── TextDiffDialog.cs       # Unsaved line-diff preview dialog
 ├── Program.cs
 └── TVTestStyleEditor.csproj
 ```
 
-## ライセンス
+## License
 
 [MIT License](LICENSE)

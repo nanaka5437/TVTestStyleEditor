@@ -32,6 +32,7 @@ public sealed class MainForm : Form
     private readonly SplitContainer _designerSplit;
     private readonly PreviewCanvas _previewCanvas;
     private readonly ComboBox _sceneCombo;
+    private readonly ComboBox _zoomCombo;
     private readonly CheckBox _useCompanionColorsCheck;
     private readonly DataGridView _grid;
     private readonly Label _categoryHeaderLabel;
@@ -147,7 +148,7 @@ public sealed class MainForm : Form
 
         // Preview pane
         var previewHost = new Panel { Dock = DockStyle.Fill };
-        var previewBar = BuildPreviewToolbar(out _sceneCombo, out _useCompanionColorsCheck);
+        var previewBar = BuildPreviewToolbar(out _sceneCombo, out _zoomCombo, out _useCompanionColorsCheck);
 
         _previewCanvas = new PreviewCanvas(_doc)
         {
@@ -158,6 +159,17 @@ public sealed class MainForm : Form
         {
             _suppressEvents = true;
             _sceneCombo.SelectedIndex = (int)scene;
+            _suppressEvents = false;
+        };
+        _previewCanvas.ZoomChanged += (_, zoom) =>
+        {
+            _suppressEvents = true;
+            var label = $"{zoom}%";
+            int idx = _zoomCombo.FindStringExact(label);
+            if (idx >= 0)
+                _zoomCombo.SelectedIndex = idx;
+            else
+                _zoomCombo.Text = label;
             _suppressEvents = false;
         };
         _previewCanvas.LiveValueUpdated += (_, _) =>
@@ -267,7 +279,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private FlowLayoutPanel BuildPreviewToolbar(out ComboBox sceneCombo, out CheckBox useCompanionColorsCheck)
+    private FlowLayoutPanel BuildPreviewToolbar(out ComboBox sceneCombo, out ComboBox zoomCombo, out CheckBox useCompanionColorsCheck)
     {
         var bar = new FlowLayoutPanel
         {
@@ -282,8 +294,8 @@ public sealed class MainForm : Form
         sceneCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 148,
-            Margin = new Padding(0, 1, 8, 0)
+            Width = 136,
+            Margin = new Padding(0, 1, 6, 0)
         };
         sceneCombo.Items.AddRange(["メインウィンドウ", "パネル", "OSD", "EPG 番組表", "ホーム/チャンネル選択"]);
         sceneCombo.SelectedIndex = 0;
@@ -301,8 +313,8 @@ public sealed class MainForm : Form
         var dpiCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 104,
-            Margin = new Padding(0, 1, 8, 0)
+            Width = 96,
+            Margin = new Padding(0, 1, 6, 0)
         };
         dpiCombo.Items.AddRange(["100% (96)", "125% (120)", "150% (144)", "200% (192)"]);
         dpiCombo.SelectedIndex = 0;
@@ -313,20 +325,38 @@ public sealed class MainForm : Form
                 _previewCanvas.PreviewDpi = dpis[dpiCombo.SelectedIndex];
         };
 
-        var sideBarCheck = new CheckBox { Text = "サイドバー", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        var zoomLabel = new Label { Text = "ズーム:", AutoSize = true, Margin = new Padding(2, 5, 2, 0) };
+        zoomCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 68,
+            Margin = new Padding(0, 1, 6, 0)
+        };
+        zoomCombo.Items.AddRange(["100%", "125%", "150%", "175%", "200%", "250%", "300%"]);
+        zoomCombo.SelectedIndex = 0;
+        var zoomRef = zoomCombo;
+        zoomRef.SelectedIndexChanged += (_, _) =>
+        {
+            if (_suppressEvents || zoomRef.SelectedItem is not string s)
+                return;
+            if (int.TryParse(s.TrimEnd('%'), out int z))
+                _previewCanvas.ZoomPercent = z;
+        };
+
+        var sideBarCheck = new CheckBox { Text = "サイドバー", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 4, 0) };
         sideBarCheck.CheckedChanged += (_, _) => _previewCanvas.ShowSideBar = sideBarCheck.Checked;
 
-        var notifyCheck = new CheckBox { Text = "通知バー", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        var notifyCheck = new CheckBox { Text = "通知バー", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 4, 0) };
         notifyCheck.CheckedChanged += (_, _) => _previewCanvas.ShowNotificationBar = notifyCheck.Checked;
 
-        var boxModelCheck = new CheckBox { Text = "余白ガイド", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        var boxModelCheck = new CheckBox { Text = "余白", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 4, 0) };
         boxModelCheck.CheckedChanged += (_, _) => _previewCanvas.ShowBoxModel = boxModelCheck.Checked;
 
-        useCompanionColorsCheck = new CheckBox { Text = "配色連動", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        useCompanionColorsCheck = new CheckBox { Text = "配色", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 4, 0) };
         var colorCheckRef = useCompanionColorsCheck;
         colorCheckRef.CheckedChanged += (_, _) => ApplyPreviewColors();
 
-        var clearSelBtn = new Button { Text = "選択解除", AutoSize = true, Height = 24, Margin = new Padding(4, 0, 0, 0) };
+        var clearSelBtn = new Button { Text = "解除", AutoSize = true, Height = 24, Margin = new Padding(2, 0, 0, 0) };
         clearSelBtn.Click += (_, _) =>
         {
             _selectedDesignElement = null;
@@ -334,7 +364,7 @@ public sealed class MainForm : Form
             RebuildGridRows();
         };
 
-        bar.Controls.AddRange([sceneLabel, sceneCombo, dpiLabel, dpiCombo, sideBarCheck, notifyCheck, boxModelCheck, useCompanionColorsCheck, clearSelBtn]);
+        bar.Controls.AddRange([sceneLabel, sceneCombo, dpiLabel, dpiCombo, zoomLabel, zoomCombo, sideBarCheck, notifyCheck, boxModelCheck, useCompanionColorsCheck, clearSelBtn]);
         return bar;
     }
 

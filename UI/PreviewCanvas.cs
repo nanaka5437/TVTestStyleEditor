@@ -32,6 +32,7 @@ public sealed partial class PreviewCanvas : Control
     private string? _selectedElementId;
     private string? _hoveredElementId;
     private int _previewDpi = 96;
+    private int _zoomPercent = 100;
     private PreviewScene _scene = PreviewScene.MainWindow;
     private bool _showSideBar = true;
     private bool _showNotificationBar = true;
@@ -42,6 +43,7 @@ public sealed partial class PreviewCanvas : Control
 
     public event EventHandler<DesignElement?>? ElementSelected;
     public event EventHandler<PreviewScene>? SceneChanged;
+    public event EventHandler<int>? ZoomChanged;
     public event EventHandler<UndoAction>? DragEditCommitted;
     public event EventHandler? LiveValueUpdated;
 
@@ -50,6 +52,36 @@ public sealed partial class PreviewCanvas : Control
     {
         get => _previewDpi;
         set { _previewDpi = Math.Max(72, value); Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int ZoomPercent
+    {
+        get => _zoomPercent;
+        set
+        {
+            int clamped = Math.Clamp(value, 100, 300);
+            if (_zoomPercent == clamped)
+                return;
+            _zoomPercent = clamped;
+            Invalidate();
+            ZoomChanged?.Invoke(this, _zoomPercent);
+        }
+    }
+
+    private float ZoomScale => _zoomPercent / 100f;
+
+    private Point ClientToLogical(Point pt)
+    {
+        if (_zoomPercent == 100)
+            return pt;
+
+        float cx = Width / 2f;
+        float cy = (Height + 22) / 2f;
+        float s = ZoomScale;
+        return new Point(
+            (int)Math.Round((pt.X - cx) / s + cx),
+            (int)Math.Round((pt.Y - cy) / s + cy));
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -230,17 +262,28 @@ public sealed partial class PreviewCanvas : Control
         return DragHandleKind.None;
     }
 
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if ((ModifierKeys & Keys.Control) != 0)
+        {
+            int step = e.Delta > 0 ? 25 : -25;
+            ZoomPercent = Math.Clamp(_zoomPercent + step, 100, 300);
+        }
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        var pt = ClientToLogical(e.Location);
 
         if (_dragSession is not null)
         {
-            UpdateActiveDrag(e.Location);
+            UpdateActiveDrag(pt);
             return;
         }
 
-        var handle = HitTestSelectedHandle(e.Location);
+        var handle = HitTestSelectedHandle(pt);
         if (handle != DragHandleKind.None)
         {
             _hoveredHandle = handle;
@@ -255,7 +298,7 @@ public sealed partial class PreviewCanvas : Control
         }
 
         _hoveredHandle = DragHandleKind.None;
-        var hit = HitTest(e.Location);
+        var hit = HitTest(pt);
         var nextId = hit?.Id;
         if (nextId != _hoveredElementId)
         {
@@ -283,18 +326,20 @@ public sealed partial class PreviewCanvas : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        Focus();
         if (e.Button != MouseButtons.Left)
             return;
 
-        var handle = HitTestSelectedHandle(e.Location);
+        var pt = ClientToLogical(e.Location);
+        var handle = HitTestSelectedHandle(pt);
         var selected = _elements.FirstOrDefault(el => el.Id == _selectedElementId);
         if (handle != DragHandleKind.None && selected?.DragBinding is not null)
         {
-            StartDrag(selected, handle, e.Location);
+            StartDrag(selected, handle, pt);
             return;
         }
 
-        var hit = HitTest(e.Location);
+        var hit = HitTest(pt);
         _selectedElementId = hit?.Id;
         Invalidate();
         ElementSelected?.Invoke(this, hit);
@@ -452,6 +497,16 @@ public sealed partial class PreviewCanvas : Control
         var metrics = new StyleMetrics(_doc, _previewDpi);
         _elements = [];
 
+        var state = g.Save();
+        if (_zoomPercent != 100)
+        {
+            float cx = Width / 2f;
+            float cy = (Height + 22) / 2f;
+            g.TranslateTransform(cx, cy);
+            g.ScaleTransform(ZoomScale, ZoomScale);
+            g.TranslateTransform(-cx, -cy);
+        }
+
         switch (_scene)
         {
             case PreviewScene.MainWindow:
@@ -472,6 +527,7 @@ public sealed partial class PreviewCanvas : Control
         }
 
         DrawOverlays(g);
+        g.Restore(state);
         DrawHudInfo(g, metrics);
     }
 
@@ -1247,7 +1303,7 @@ public sealed partial class PreviewCanvas : Control
             _ => ""
         };
 
-        var info = $"[{sceneName}]  {dpiNote}  |  配色: {_colors.SourceName}  |  クリック選択・黄ハンドルをドラッグで直接調整";
+        var info = $"[{sceneName}]  {dpiNote}  |  ズーム: {_zoomPercent}% (Ctrl+ホイール)  |  配色: {_colors.SourceName}";
 
         using var font = new Font("Yu Gothic UI", 8.5f);
         using var bg = new SolidBrush(Color.FromArgb(175, 20, 20, 24));

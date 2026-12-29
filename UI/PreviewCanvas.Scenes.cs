@@ -155,6 +155,8 @@ public sealed partial class PreviewCanvas
                 TopKey = "panel.client.margin.top",
                 RightKey = "panel.client.margin.right",
                 BottomKey = "panel.client.margin.bottom",
+                InvertRight = true,
+                InvertBottom = true,
                 MinValue = 0,
                 MaxValue = 32
             }
@@ -280,8 +282,10 @@ public sealed partial class PreviewCanvas
                 HeightKey = "channel-osd.logo.height",
                 LeftKey = "osd.margin.left",
                 TopKey = "osd.margin.top",
-                MinValue = 0,
-                MaxValue = 160
+                MinValue = 16,
+                MaxValue = 160,
+                MarginMinValue = 0,
+                MarginMaxValue = 120
             }
         });
 
@@ -365,6 +369,7 @@ public sealed partial class PreviewCanvas
             {
                 LeftKey = "volume-osd.margin.left",
                 BottomKey = "volume-osd.margin.bottom",
+                InvertBottom = true,
                 MinValue = 0,
                 MaxValue = 120
             }
@@ -427,6 +432,12 @@ public sealed partial class PreviewCanvas
                 using var hiPen = new Pen(_colors.ProgramGuideHighlightBorder, Math.Max(1, hiBorder.Left));
                 g.DrawRectangle(hiPen, evCell);
 
+                var evContentRect = new Rectangle(
+                    evCell.Left + hiBorder.Left,
+                    evCell.Top + hiBorder.Top,
+                    Math.Max(0, evCell.Width - hiBorder.Horizontal),
+                    Math.Max(0, evCell.Height - hiBorder.Vertical));
+
                 _elements.Add(new DesignElement
                 {
                     Id = "program-guide.event",
@@ -435,7 +446,7 @@ public sealed partial class PreviewCanvas
                     Depth = 2,
                     MarginRect = evCell,
                     Bounds = evCell,
-                    ContentRect = Rectangle.Inflate(evCell, -hiBorder.Left, -hiBorder.Top),
+                    ContentRect = evContentRect,
                     RelatedKeys =
                     [
                         "program-guide.column.margin",
@@ -458,7 +469,12 @@ public sealed partial class PreviewCanvas
 
         // Time labels + current time line
         for (int hIdx = 0; hIdx < 4; hIdx++)
-            g.DrawString($"{12 + hIdx}:00", font, tmFg, new Rectangle(timeRect.Left + timePad.Left, timeRect.Top + 10 + hIdx * 65, Math.Max(10, timeRect.Width - timePad.Horizontal), 20));
+        {
+            int ty = timeRect.Top + 10 + hIdx * 65;
+            if (ty + 20 > timeRect.Bottom)
+                break;
+            g.DrawString($"{12 + hIdx}:00", font, tmFg, new Rectangle(timeRect.Left + timePad.Left, ty, Math.Max(10, timeRect.Width - timePad.Horizontal), 20));
+        }
 
         int curY = timeRect.Top + 72;
         using (var curPen = new Pen(_colors.ProgramGuideCurTimeLine, curLineW))
@@ -551,6 +567,8 @@ public sealed partial class PreviewCanvas
                 TopKey = "display.content.margin.top",
                 RightKey = "display.content.margin.right",
                 BottomKey = "display.content.margin.bottom",
+                InvertRight = true,
+                InvertBottom = true,
                 MinValue = 0,
                 MaxValue = 64
             }
@@ -632,15 +650,26 @@ public sealed partial class PreviewCanvas
             g.FillRectangle(cb, clkRect);
         g.DrawString("12:30:45", font, whiteBrush, new Rectangle(clkRect.Left + clkPad.Left, clkRect.Top + clkPad.Top, Math.Max(10, clkRect.Width - clkPad.Horizontal), Math.Max(10, clkRect.Height - clkPad.Vertical)), sf);
 
+        var clkMarginRect = new Rectangle(
+            clkRect.Left - clkMargin.Left,
+            clkRect.Top - clkMargin.Top,
+            clkRect.Width + clkMargin.Horizontal,
+            clkRect.Height + clkMargin.Vertical);
+        var clkContentRect = new Rectangle(
+            clkRect.Left + clkPad.Left,
+            clkRect.Top + clkPad.Top,
+            Math.Max(0, clkRect.Width - clkPad.Horizontal),
+            Math.Max(0, clkRect.Height - clkPad.Vertical));
+
         _elements.Add(new DesignElement
         {
             Id = "channel-display.clock",
             DisplayName = "時計表示",
             Category = "ホーム/チャンネル選択画面",
             Depth = 2,
-            MarginRect = Rectangle.Inflate(clkRect, clkMargin.Right, clkMargin.Bottom),
+            MarginRect = clkMarginRect,
             Bounds = clkRect,
-            ContentRect = Rectangle.Inflate(clkRect, -clkPad.Left, -clkPad.Top),
+            ContentRect = clkContentRect,
             RelatedKeys =
             [
                 "channel-display.clock.padding.left", "channel-display.clock.padding.top",

@@ -17,8 +17,12 @@ public sealed class ElementDragBinding
     public string? TopKey { get; init; }
     public string? RightKey { get; init; }
     public string? BottomKey { get; init; }
+    public bool InvertRight { get; init; }
+    public bool InvertBottom { get; init; }
     public int MinValue { get; init; } = 0;
     public int MaxValue { get; init; } = 200;
+    public int? MarginMinValue { get; init; }
+    public int? MarginMaxValue { get; init; }
 
     public bool HasAnyHandle =>
         WidthKey is not null || HeightKey is not null ||

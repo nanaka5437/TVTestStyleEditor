@@ -13,6 +13,7 @@ public sealed class ProfileEntry
 public sealed class AppConfig
 {
     public List<ProfileEntry> Profiles { get; set; } = [];
+    public List<StylePreset> CustomPresets { get; set; } = [];
     public string? LastOpenedPath { get; set; }
     public string ThemeMode { get; set; } = "System"; // System, Dark, Light
     public bool CreateBackupOnSave { get; set; } = true;

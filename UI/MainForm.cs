@@ -559,11 +559,12 @@ public sealed class MainForm : Form
         var registerCurrentItem = new ToolStripMenuItem("現在のファイルをプロファイル登録(&A)", null, (_, _) => RegisterCurrentFileAsProfile());
         var manageProfilesItem = new ToolStripMenuItem("プロファイル管理(&M)...", null, (_, _) => OpenProfileManager());
         var diffSyncItem = new ToolStripMenuItem("2つのファイルを比較・同期(&C)...", null, (_, _) => OpenDiffSyncDialog());
+        var presetsItem = new ToolStripMenuItem("プリセット適用 / 管理(&S)...", null, (_, _) => OpenPresetManager());
 
         profileMenu.DropDownItems.AddRange([
             registerCurrentItem, manageProfilesItem,
             new ToolStripSeparator(),
-            diffSyncItem
+            diffSyncItem, presetsItem
         ]);
 
         var viewMenu = new ToolStripMenuItem("表示・設定(&V)");
@@ -645,6 +646,7 @@ public sealed class MainForm : Form
         ts.Items.Add(new ToolStripSeparator());
 
         ts.Items.Add(new ToolStripButton("2ファイル比較・同期", null, (_, _) => OpenDiffSyncDialog()));
+        ts.Items.Add(new ToolStripButton("プリセット", null, (_, _) => OpenPresetManager()));
         ts.Items.Add(new ToolStripSeparator());
 
         previewToggle = new ToolStripButton("ライブプレビュー")
@@ -1439,6 +1441,33 @@ public sealed class MainForm : Form
         dlg.ShowDialog(this);
         if (dlg.Changed)
             RefreshProfileCombo();
+    }
+
+    private void OpenPresetManager()
+    {
+        _grid.EndEdit();
+        using var dlg = new PresetManagerDialog(_config, _doc);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.SelectedPresetToApply is null)
+            return;
+
+        var preset = dlg.SelectedPresetToApply;
+        var changes = new List<StyleKeyChange>();
+
+        foreach (var e in preset.Entries)
+        {
+            var prev = _doc.GetEntry(e.Section, e.Key);
+            var def = StyleSchema.Find(e.Section, e.Key);
+            var prevVal = prev.IsPresent ? prev.Value : (def?.DefaultRawValue ?? string.Empty);
+            _doc.SetEntry(e.Section, e.Key, enabled: true, value: e.Value, commentAbove: def?.Description);
+            changes.Add(new StyleKeyChange(e.Section, e.Key, prev.IsEnabled, prevVal, true, e.Value, def?.Description));
+        }
+
+        _undoManager.Record($"プリセット適用: {preset.Name}", changes);
+        RebuildGridRows();
+        UpdateCategoryTreeCountsInPlace();
+        UpdateStatusBar();
+        UpdateUndoRedoUi();
+        _previewCanvas.RefreshPreview();
     }
 
     private void OpenDiffSyncDialog()

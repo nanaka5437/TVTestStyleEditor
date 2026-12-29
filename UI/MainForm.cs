@@ -537,13 +537,14 @@ public sealed class MainForm : Form
         var saveAsItem = new ToolStripMenuItem("名前を付けて保存(&A)...", null, (_, _) => SaveFileAs());
         var reloadItem = new ToolStripMenuItem("再読み込み(&R)", null, (_, _) => ReloadCurrentFile()) { ShortcutKeys = Keys.F5 };
         var previewDiffItem = new ToolStripMenuItem("未保存の変更差分を確認(&P)...", null, (_, _) => ShowUnsavedDiff());
+        var restoreBakItem = new ToolStripMenuItem("バックアップ (.bak) から復元(&B)...", null, (_, _) => RestoreFromBackup());
         var launchTvTestItem = new ToolStripMenuItem("保存して TVTest を起動/再起動(&T)", null, (_, _) => SaveAndRestartTvTest()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.R };
         var exitItem = new ToolStripMenuItem("終了(&X)", null, (_, _) => Close());
 
         fileMenu.DropDownItems.AddRange([
             openItem, openFolderItem, newFromTemplateItem,
             new ToolStripSeparator(),
-            saveItem, saveAsItem, reloadItem, previewDiffItem,
+            saveItem, saveAsItem, reloadItem, previewDiffItem, restoreBakItem,
             new ToolStripSeparator(),
             launchTvTestItem,
             new ToolStripSeparator(),
@@ -1412,6 +1413,44 @@ public sealed class MainForm : Form
         using var dlg = new TextDiffDialog("未保存の変更差分プレビュー", diffLines, showSaveButton: true);
         if (dlg.ShowDialog(this) == DialogResult.OK)
             SaveCurrentFile();
+    }
+
+    private void RestoreFromBackup()
+    {
+        if (string.IsNullOrEmpty(_doc.FilePath))
+        {
+            MessageBox.Show(this, "先にファイルを開いてください。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var bakPath = _doc.FilePath + ".bak";
+        if (!File.Exists(bakPath))
+        {
+            MessageBox.Show(this, $"バックアップファイルが見つかりません。\n\n{bakPath}", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var bakTime = File.GetLastWriteTime(bakPath);
+        var res = MessageBox.Show(
+            this,
+            $"直前のバックアップから復元して現在のファイルを上書きしますか？\n\nバックアップ: {bakPath}\n更新日時: {bakTime:yyyy/MM/dd HH:mm:ss}",
+            "バックアップから復元",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (res != DialogResult.Yes)
+            return;
+
+        try
+        {
+            File.Copy(bakPath, _doc.FilePath, overwrite: true);
+            OpenFile(_doc.FilePath, promptIfDirty: false);
+            MessageBox.Show(this, "バックアップから復元しました。", "完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"復元に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void RegisterCurrentFileAsProfile()

@@ -396,15 +396,28 @@ public sealed partial class StyleIniDocument
     {
         var targetPath = path ?? FilePath ?? throw new InvalidOperationException("保存先パスが指定されていません。");
 
+        var content = ToText();
+        var saveEncoding = (Encoding)Encoding.Clone();
+        saveEncoding.EncoderFallback = EncoderFallback.ExceptionFallback;
+        byte[] body;
+        try
+        {
+            body = saveEncoding.GetBytes(content);
+        }
+        catch (EncoderFallbackException) when (saveEncoding.CodePage == 932)
+        {
+            // TVTest supports UTF-16 LE with BOM, including characters absent from CP932.
+            saveEncoding = new UnicodeEncoding(false, true, true);
+            body = saveEncoding.GetBytes(content);
+        }
+        var preamble = saveEncoding.GetPreamble();
+
         if (createBackup && File.Exists(targetPath))
         {
             var backupPath = targetPath + ".bak";
             File.Copy(targetPath, backupPath, overwrite: true);
         }
 
-        var content = ToText();
-        var preamble = Encoding.GetPreamble();
-        var body = Encoding.GetBytes(content);
         using (var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
             if (preamble.Length > 0)
@@ -413,6 +426,7 @@ public sealed partial class StyleIniDocument
         }
 
         FilePath = targetPath;
+        Encoding = saveEncoding;
         OriginalContent = content;
     }
 

@@ -124,8 +124,9 @@ public sealed class DiffSyncDialog : Form
 
         _summaryLabel = new Label
         {
-            AutoSize = true,
-            Location = new Point(10, 16),
+            Dock = DockStyle.Fill,
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft,
             Text = "2つのファイルを選択して「比較実行」を押してください。"
         };
 
@@ -136,6 +137,8 @@ public sealed class DiffSyncDialog : Form
         {
             Dock = DockStyle.Right,
             AutoSize = true,
+            // A docked auto-sizing panel would otherwise wrap and hide the copy buttons
+            WrapContents = false,
             FlowDirection = FlowDirection.LeftToRight
         };
 

@@ -95,6 +95,20 @@ public sealed class StyleMetrics
         };
     }
 
+    public static int FromPixels(int pixels, string unit, int dpi)
+    {
+        if (dpi <= 0)
+            dpi = 96;
+
+        return unit.ToLowerInvariant() switch
+        {
+            "px" => pixels,
+            "pt" => MulDiv(pixels, 72, dpi),
+            "dp" => MulDiv(pixels, 160, dpi),
+            _ => MulDiv(pixels, 96, dpi)
+        };
+    }
+
     private static int MulDiv(int number, int numerator, int denominator)
     {
         if (denominator == 0)

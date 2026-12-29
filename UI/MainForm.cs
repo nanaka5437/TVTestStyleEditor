@@ -17,17 +17,21 @@ public sealed class MainForm : Form
     private const int ColReset = 6;
 
     private readonly AppConfig _config;
+    private readonly UndoManager _undoManager = new();
     private StyleIniDocument _doc;
     private TVTestColorScheme _companionColors = TVTestColorScheme.CreateDefault();
     private bool _suppressEvents;
 
     private readonly ToolStripComboBox _profileCombo;
+    private readonly ToolStripButton _undoToolButton;
+    private readonly ToolStripButton _redoToolButton;
     private readonly ToolStripButton _previewToggleButton;
     private readonly TextBox _searchBox;
     private readonly CheckBox _onlyEnabledCheck;
     private readonly TreeView _categoryTree;
     private readonly SplitContainer _designerSplit;
     private readonly PreviewCanvas _previewCanvas;
+    private readonly ComboBox _sceneCombo;
     private readonly CheckBox _useCompanionColorsCheck;
     private readonly DataGridView _grid;
     private readonly Label _categoryHeaderLabel;
@@ -39,6 +43,8 @@ public sealed class MainForm : Form
     private readonly Font _boldCellFont;
     private readonly Font _regularCellFont;
 
+    private ToolStripMenuItem _undoMenuItem = null!;
+    private ToolStripMenuItem _redoMenuItem = null!;
     private ToolStripMenuItem _themeSystemItem = null!;
     private ToolStripMenuItem _themeDarkItem = null!;
     private ToolStripMenuItem _themeLightItem = null!;
@@ -65,7 +71,7 @@ public sealed class MainForm : Form
         _boldCellFont = new Font(Font, FontStyle.Bold);
 
         var menuStrip = BuildMenuStrip();
-        var toolStrip = BuildToolStrip(out _profileCombo, out _previewToggleButton);
+        var toolStrip = BuildToolStrip(out _profileCombo, out _undoToolButton, out _redoToolButton, out _previewToggleButton);
 
         // Search & filter bar
         var filterPanel = new Panel
@@ -108,9 +114,7 @@ public sealed class MainForm : Form
         var outerSplit = new SplitContainer
         {
             Dock = DockStyle.Fill,
-            FixedPanel = FixedPanel.Panel1,
-            SplitterDistance = 220,
-            Panel1MinSize = 170
+            FixedPanel = FixedPanel.Panel1
         };
 
         _categoryTree = new TreeView
@@ -138,21 +142,36 @@ public sealed class MainForm : Form
         _designerSplit = new SplitContainer
         {
             Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,
-            SplitterDistance = 560,
-            Panel1MinSize = 320,
-            Panel2MinSize = 360
+            Orientation = Orientation.Vertical
         };
 
         // Preview pane
         var previewHost = new Panel { Dock = DockStyle.Fill };
-        var previewBar = BuildPreviewToolbar(out _useCompanionColorsCheck);
+        var previewBar = BuildPreviewToolbar(out _sceneCombo, out _useCompanionColorsCheck);
 
         _previewCanvas = new PreviewCanvas(_doc)
         {
             Dock = DockStyle.Fill
         };
         _previewCanvas.ElementSelected += OnPreviewElementSelected;
+        _previewCanvas.SceneChanged += (_, scene) =>
+        {
+            _suppressEvents = true;
+            _sceneCombo.SelectedIndex = (int)scene;
+            _suppressEvents = false;
+        };
+        _previewCanvas.LiveValueUpdated += (_, _) =>
+        {
+            UpdateStatusBar();
+        };
+        _previewCanvas.DragEditCommitted += (_, action) =>
+        {
+            _undoManager.Record(action.Description, action.Changes);
+            RebuildGridRows();
+            UpdateCategoryTreeCountsInPlace();
+            UpdateStatusBar();
+            UpdateUndoRedoUi();
+        };
 
         previewHost.Controls.Add(_previewCanvas);
         previewHost.Controls.Add(previewBar);
@@ -206,6 +225,20 @@ public sealed class MainForm : Form
         Controls.Add(statusStrip);
         MainMenuStrip = menuStrip;
 
+        Load += (_, _) =>
+        {
+            int outerMin1 = Math.Min(170, Math.Max(25, outerSplit.Width / 4));
+            outerSplit.Panel1MinSize = outerMin1;
+            outerSplit.SplitterDistance = Math.Clamp(220, outerMin1, Math.Max(outerMin1, outerSplit.Width - 200));
+
+            int innerMin1 = Math.Min(260, Math.Max(25, _designerSplit.Width / 3));
+            int innerMin2 = Math.Min(300, Math.Max(25, _designerSplit.Width / 3));
+            _designerSplit.Panel1MinSize = innerMin1;
+            _designerSplit.Panel2MinSize = innerMin2;
+            int maxDist = Math.Max(innerMin1, _designerSplit.Width - innerMin2);
+            _designerSplit.SplitterDistance = Math.Clamp(_designerSplit.Width * 52 / 100, innerMin1, maxDist);
+        };
+
         DragEnter += (_, e) =>
         {
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
@@ -234,22 +267,41 @@ public sealed class MainForm : Form
         }
     }
 
-    private FlowLayoutPanel BuildPreviewToolbar(out CheckBox useCompanionColorsCheck)
+    private FlowLayoutPanel BuildPreviewToolbar(out ComboBox sceneCombo, out CheckBox useCompanionColorsCheck)
     {
         var bar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 34,
+            Height = 36,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            Padding = new Padding(6, 4, 6, 2)
+            Padding = new Padding(6, 5, 6, 2)
+        };
+
+        var sceneLabel = new Label { Text = "シーン:", AutoSize = true, Margin = new Padding(2, 5, 2, 0) };
+        sceneCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 148,
+            Margin = new Padding(0, 1, 8, 0)
+        };
+        sceneCombo.Items.AddRange(["メインウィンドウ", "パネル", "OSD", "EPG 番組表", "ホーム/チャンネル選択"]);
+        sceneCombo.SelectedIndex = 0;
+        var sceneRef = sceneCombo;
+        sceneRef.SelectedIndexChanged += (_, _) =>
+        {
+            if (_suppressEvents || sceneRef.SelectedIndex < 0)
+                return;
+            _selectedDesignElement = null;
+            _previewCanvas.Scene = (PreviewScene)sceneRef.SelectedIndex;
+            RebuildGridRows();
         };
 
         var dpiLabel = new Label { Text = "DPI:", AutoSize = true, Margin = new Padding(2, 5, 2, 0) };
         var dpiCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 112,
+            Width = 104,
             Margin = new Padding(0, 1, 8, 0)
         };
         dpiCombo.Items.AddRange(["100% (96)", "125% (120)", "150% (144)", "200% (192)"]);
@@ -270,7 +322,7 @@ public sealed class MainForm : Form
         var boxModelCheck = new CheckBox { Text = "余白ガイド", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
         boxModelCheck.CheckedChanged += (_, _) => _previewCanvas.ShowBoxModel = boxModelCheck.Checked;
 
-        useCompanionColorsCheck = new CheckBox { Text = "TVTest.ini配色", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        useCompanionColorsCheck = new CheckBox { Text = "配色連動", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
         var colorCheckRef = useCompanionColorsCheck;
         colorCheckRef.CheckedChanged += (_, _) => ApplyPreviewColors();
 
@@ -282,7 +334,7 @@ public sealed class MainForm : Form
             RebuildGridRows();
         };
 
-        bar.Controls.AddRange([dpiLabel, dpiCombo, sideBarCheck, notifyCheck, boxModelCheck, useCompanionColorsCheck, clearSelBtn]);
+        bar.Controls.AddRange([sceneLabel, sceneCombo, dpiLabel, dpiCombo, sideBarCheck, notifyCheck, boxModelCheck, useCompanionColorsCheck, clearSelBtn]);
         return bar;
     }
 
@@ -443,6 +495,11 @@ public sealed class MainForm : Form
             exitItem
         ]);
 
+        var editMenu = new ToolStripMenuItem("編集(&E)");
+        _undoMenuItem = new ToolStripMenuItem("元に戻す(&U)", null, (_, _) => PerformUndo()) { ShortcutKeys = Keys.Control | Keys.Z, Enabled = false };
+        _redoMenuItem = new ToolStripMenuItem("やり直し(&R)", null, (_, _) => PerformRedo()) { ShortcutKeys = Keys.Control | Keys.Y, Enabled = false };
+        editMenu.DropDownItems.AddRange([_undoMenuItem, _redoMenuItem]);
+
         var profileMenu = new ToolStripMenuItem("プロファイル(&P)");
         var registerCurrentItem = new ToolStripMenuItem("現在のファイルをプロファイル登録(&A)", null, (_, _) => RegisterCurrentFileAsProfile());
         var manageProfilesItem = new ToolStripMenuItem("プロファイル管理(&M)...", null, (_, _) => OpenProfileManager());
@@ -484,11 +541,15 @@ public sealed class MainForm : Form
 
         viewMenu.DropDownItems.AddRange([_previewMenuItem, themeMenu, _backupMenuItem, new ToolStripSeparator(), openFolderInExplorerItem]);
 
-        menu.Items.AddRange([fileMenu, profileMenu, viewMenu]);
+        menu.Items.AddRange([fileMenu, editMenu, profileMenu, viewMenu]);
         return menu;
     }
 
-    private ToolStrip BuildToolStrip(out ToolStripComboBox profileCombo, out ToolStripButton previewToggle)
+    private ToolStrip BuildToolStrip(
+        out ToolStripComboBox profileCombo,
+        out ToolStripButton undoButton,
+        out ToolStripButton redoButton,
+        out ToolStripButton previewToggle)
     {
         var ts = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
 
@@ -520,6 +581,13 @@ public sealed class MainForm : Form
         ts.Items.Add(new ToolStripButton("保存", null, (_, _) => SaveCurrentFile()));
         ts.Items.Add(new ToolStripButton("変更差分", null, (_, _) => ShowUnsavedDiff()));
         ts.Items.Add(new ToolStripSeparator());
+
+        undoButton = new ToolStripButton("元に戻す", null, (_, _) => PerformUndo()) { Enabled = false };
+        redoButton = new ToolStripButton("やり直し", null, (_, _) => PerformRedo()) { Enabled = false };
+        ts.Items.Add(undoButton);
+        ts.Items.Add(redoButton);
+        ts.Items.Add(new ToolStripSeparator());
+
         ts.Items.Add(new ToolStripButton("2ファイル比較・同期", null, (_, _) => OpenDiffSyncDialog()));
         ts.Items.Add(new ToolStripSeparator());
 
@@ -533,6 +601,42 @@ public sealed class MainForm : Form
         ts.Items.Add(previewToggle);
 
         return ts;
+    }
+
+    private void UpdateUndoRedoUi()
+    {
+        _undoMenuItem.Enabled = _undoManager.CanUndo;
+        _redoMenuItem.Enabled = _undoManager.CanRedo;
+        _undoToolButton.Enabled = _undoManager.CanUndo;
+        _redoToolButton.Enabled = _undoManager.CanRedo;
+        _undoToolButton.ToolTipText = _undoManager.NextUndoDescription is string u ? $"元に戻す: {u} (Ctrl+Z)" : "元に戻す (Ctrl+Z)";
+        _redoToolButton.ToolTipText = _undoManager.NextRedoDescription is string r ? $"やり直し: {r} (Ctrl+Y)" : "やり直し (Ctrl+Y)";
+    }
+
+    private void PerformUndo()
+    {
+        _grid.EndEdit();
+        if (_undoManager.Undo(_doc) is null)
+            return;
+
+        RebuildGridRows();
+        UpdateCategoryTreeCountsInPlace();
+        UpdateStatusBar();
+        UpdateUndoRedoUi();
+        _previewCanvas.RefreshPreview();
+    }
+
+    private void PerformRedo()
+    {
+        _grid.EndEdit();
+        if (_undoManager.Redo(_doc) is null)
+            return;
+
+        RebuildGridRows();
+        UpdateCategoryTreeCountsInPlace();
+        UpdateStatusBar();
+        UpdateUndoRedoUi();
+        _previewCanvas.RefreshPreview();
     }
 
     private void RefreshProfileCombo()
@@ -911,8 +1015,14 @@ public sealed class MainForm : Form
 
         if (e.ColumnIndex is ColEnabled or ColValue or ColUnit)
         {
+            var prev = _doc.GetEntry(field.Section, field.Key);
+            var prevVal = prev.IsPresent ? prev.Value : field.DefaultRawValue;
             var rawValue = ReadRawValueFromRow(row, field);
+
             _doc.SetEntry(field.Section, field.Key, enabled, rawValue, field.Description);
+            _undoManager.Record(
+                $"{field.Key} の変更",
+                [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, enabled, rawValue, field.Description)]);
 
             _suppressEvents = true;
             row.Cells[ColKey].Style.Font = enabled ? _boldCellFont : _regularCellFont;
@@ -929,6 +1039,7 @@ public sealed class MainForm : Form
 
             UpdateCategoryTreeCountsInPlace();
             UpdateStatusBar();
+            UpdateUndoRedoUi();
             _previewCanvas.RefreshPreview();
         }
     }
@@ -944,6 +1055,9 @@ public sealed class MainForm : Form
         var field = _visibleFields[e.RowIndex];
         var row = _grid.Rows[e.RowIndex];
 
+        var prev = _doc.GetEntry(field.Section, field.Key);
+        var prevVal = prev.IsPresent ? prev.Value : field.DefaultRawValue;
+
         _suppressEvents = true;
         _grid.EndEdit();
         row.Cells[ColEnabled].Value = false;
@@ -953,8 +1067,12 @@ public sealed class MainForm : Form
         _suppressEvents = false;
 
         _doc.SetEntry(field.Section, field.Key, enabled: false, value: field.DefaultRawValue);
+        _undoManager.Record(
+            $"{field.Key} をデフォルトに戻す",
+            [new StyleKeyChange(field.Section, field.Key, prev.IsEnabled, prevVal, false, field.DefaultRawValue, field.Description)]);
         UpdateCategoryTreeCountsInPlace();
         UpdateStatusBar();
+        UpdateUndoRedoUi();
         _previewCanvas.RefreshPreview();
     }
 
@@ -1023,6 +1141,7 @@ public sealed class MainForm : Form
         try
         {
             _doc = StyleIniDocument.Load(path);
+            _undoManager.Clear();
             _companionColors = TVTestColorScheme.LoadFromCompanionIni(path);
             _selectedDesignElement = null;
             _config.LastOpenedPath = path;
@@ -1031,6 +1150,7 @@ public sealed class MainForm : Form
             RefreshCategoryTree();
             RebuildGridRows();
             UpdateStatusBar();
+            UpdateUndoRedoUi();
             _previewCanvas.SetDocument(_doc, _useCompanionColorsCheck.Checked ? _companionColors : TVTestColorScheme.CreateDefault());
         }
         catch (Exception ex)
@@ -1095,12 +1215,14 @@ public sealed class MainForm : Form
             return;
 
         _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText);
+        _undoManager.Clear();
         _companionColors = TVTestColorScheme.CreateDefault();
         _selectedDesignElement = null;
         RefreshProfileCombo();
         RefreshCategoryTree();
         RebuildGridRows();
         UpdateStatusBar();
+        UpdateUndoRedoUi();
         _previewCanvas.SetDocument(_doc, _companionColors);
     }
 

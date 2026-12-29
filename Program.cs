@@ -24,7 +24,18 @@ internal static class Program
 #pragma warning restore WFO5001
 
         string? initialFile = args.Length > 0 ? ResolveStyleIniPath(args[0]) : null;
-        Application.Run(new MainForm(config, initialFile));
+        try
+        {
+            Application.Run(new MainForm(config, initialFile));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"起動中にエラーが発生しました:\n\n{ex}",
+                "TVTest Style Editor エラー",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 
     internal static string? ResolveStyleIniPath(string inputPath)

@@ -4,25 +4,68 @@ using TVTestStyleEditor.Models;
 
 namespace TVTestStyleEditor.UI;
 
-public sealed class PreviewCanvas : Control
+public sealed partial class PreviewCanvas : Control
 {
+    private enum DragHandleKind
+    {
+        None,
+        Right,
+        Bottom,
+        BottomRight,
+        Left,
+        Top
+    }
+
+    private sealed class ActiveDragSession
+    {
+        public required DesignElement Element { get; init; }
+        public required DragHandleKind Handle { get; init; }
+        public required Point StartMouse { get; init; }
+        public required int EffectiveDpi { get; init; }
+        public required Dictionary<string, (bool OldEnabled, string OldRaw, int StartVal, string Unit)> InitialKeys { get; init; }
+        public string LiveStatusText { get; set; } = string.Empty;
+    }
+
     private StyleIniDocument _doc;
     private TVTestColorScheme _colors = TVTestColorScheme.CreateDefault();
     private List<DesignElement> _elements = [];
     private string? _selectedElementId;
     private string? _hoveredElementId;
     private int _previewDpi = 96;
+    private PreviewScene _scene = PreviewScene.MainWindow;
     private bool _showSideBar = true;
     private bool _showNotificationBar = true;
     private bool _showBoxModel = true;
 
+    private ActiveDragSession? _dragSession;
+    private DragHandleKind _hoveredHandle = DragHandleKind.None;
+
     public event EventHandler<DesignElement?>? ElementSelected;
+    public event EventHandler<PreviewScene>? SceneChanged;
+    public event EventHandler<UndoAction>? DragEditCommitted;
+    public event EventHandler? LiveValueUpdated;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int PreviewDpi
     {
         get => _previewDpi;
         set { _previewDpi = Math.Max(72, value); Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public PreviewScene Scene
+    {
+        get => _scene;
+        set
+        {
+            if (_scene == value)
+                return;
+            _scene = value;
+            _selectedElementId = null;
+            _hoveredElementId = null;
+            Invalidate();
+            SceneChanged?.Invoke(this, _scene);
+        }
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -73,10 +116,7 @@ public sealed class PreviewCanvas : Control
         Invalidate();
     }
 
-    public void RefreshPreview()
-    {
-        Invalidate();
-    }
+    public void RefreshPreview() => Invalidate();
 
     public void SelectElementById(string? elementId, bool raiseEvent = false)
     {
@@ -88,12 +128,34 @@ public sealed class PreviewCanvas : Control
             ElementSelected?.Invoke(this, _elements.FirstOrDefault(e => e.Id == elementId));
     }
 
+    public static PreviewScene? SceneForCategory(string category) => category switch
+    {
+        "タイトルバー" or "ステータスバー" or "サイドバー" or "通知バー" or "画面" or "メインウィンドウ" => PreviewScene.MainWindow,
+        "パネル" or "情報パネル" or "番組表パネル" or "チャンネルパネル" or "操作パネル" => PreviewScene.Panel,
+        "OSD" => PreviewScene.Osd,
+        "EPG 番組表" => PreviewScene.ProgramGuide,
+        "ホーム/チャンネル選択画面" => PreviewScene.HomeDisplay,
+        _ => null
+    };
+
     public void HighlightByKey(string? key)
     {
         if (string.IsNullOrEmpty(key))
             return;
 
-        // Prefer deepest matching element
+        var def = StyleSchema.Find("Styles", key);
+        if (def is not null)
+        {
+            var targetScene = SceneForCategory(def.Category);
+            if (targetScene.HasValue && targetScene.Value != _scene)
+            {
+                _scene = targetScene.Value;
+                SceneChanged?.Invoke(this, _scene);
+                Invalidate();
+                Update(); // rebuild _elements for new scene
+            }
+        }
+
         var match = _elements
             .Where(e => e.MatchesKey(key))
             .OrderByDescending(e => e.Depth)
@@ -108,6 +170,15 @@ public sealed class PreviewCanvas : Control
 
     public void HighlightByCategory(string category)
     {
+        var targetScene = SceneForCategory(category);
+        if (targetScene.HasValue && targetScene.Value != _scene)
+        {
+            _scene = targetScene.Value;
+            SceneChanged?.Invoke(this, _scene);
+            Invalidate();
+            Update();
+        }
+
         var match = _elements
             .Where(e => string.Equals(e.Category, category, StringComparison.OrdinalIgnoreCase))
             .OrderBy(e => e.Depth)
@@ -120,9 +191,70 @@ public sealed class PreviewCanvas : Control
         }
     }
 
+    private IEnumerable<(DragHandleKind Kind, Rectangle Rect)> GetHandlesForElement(DesignElement el)
+    {
+        var b = el.DragBinding;
+        if (b is null || !b.HasAnyHandle)
+            yield break;
+
+        var r = el.Bounds;
+        const int hs = 8;
+
+        if (b.WidthKey is not null || b.RightKey is not null)
+            yield return (DragHandleKind.Right, new Rectangle(r.Right - hs / 2, r.Top + r.Height / 2 - hs / 2, hs, hs));
+
+        if (b.HeightKey is not null || b.BottomKey is not null)
+            yield return (DragHandleKind.Bottom, new Rectangle(r.Left + r.Width / 2 - hs / 2, r.Bottom - hs / 2, hs, hs));
+
+        if ((b.WidthKey is not null || b.RightKey is not null) && (b.HeightKey is not null || b.BottomKey is not null))
+            yield return (DragHandleKind.BottomRight, new Rectangle(r.Right - hs / 2, r.Bottom - hs / 2, hs, hs));
+
+        if (b.LeftKey is not null)
+            yield return (DragHandleKind.Left, new Rectangle(r.Left - hs / 2, r.Top + r.Height / 2 - hs / 2, hs, hs));
+
+        if (b.TopKey is not null)
+            yield return (DragHandleKind.Top, new Rectangle(r.Left + r.Width / 2 - hs / 2, r.Top - hs / 2, hs, hs));
+    }
+
+    private DragHandleKind HitTestSelectedHandle(Point pt)
+    {
+        var selected = _elements.FirstOrDefault(e => e.Id == _selectedElementId);
+        if (selected is null)
+            return DragHandleKind.None;
+
+        foreach (var (kind, rect) in GetHandlesForElement(selected))
+        {
+            if (Rectangle.Inflate(rect, 3, 3).Contains(pt))
+                return kind;
+        }
+        return DragHandleKind.None;
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+
+        if (_dragSession is not null)
+        {
+            UpdateActiveDrag(e.Location);
+            return;
+        }
+
+        var handle = HitTestSelectedHandle(e.Location);
+        if (handle != DragHandleKind.None)
+        {
+            _hoveredHandle = handle;
+            Cursor = handle switch
+            {
+                DragHandleKind.Left or DragHandleKind.Right => Cursors.SizeWE,
+                DragHandleKind.Top or DragHandleKind.Bottom => Cursors.SizeNS,
+                DragHandleKind.BottomRight => Cursors.SizeNWSE,
+                _ => Cursors.Default
+            };
+            return;
+        }
+
+        _hoveredHandle = DragHandleKind.None;
         var hit = HitTest(e.Location);
         var nextId = hit?.Id;
         if (nextId != _hoveredElementId)
@@ -136,9 +268,13 @@ public sealed class PreviewCanvas : Control
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hoveredElementId is not null)
+        if (_dragSession is not null)
+            return;
+
+        if (_hoveredElementId is not null || _hoveredHandle != DragHandleKind.None)
         {
             _hoveredElementId = null;
+            _hoveredHandle = DragHandleKind.None;
             Cursor = Cursors.Default;
             Invalidate();
         }
@@ -150,10 +286,145 @@ public sealed class PreviewCanvas : Control
         if (e.Button != MouseButtons.Left)
             return;
 
+        var handle = HitTestSelectedHandle(e.Location);
+        var selected = _elements.FirstOrDefault(el => el.Id == _selectedElementId);
+        if (handle != DragHandleKind.None && selected?.DragBinding is not null)
+        {
+            StartDrag(selected, handle, e.Location);
+            return;
+        }
+
         var hit = HitTest(e.Location);
         _selectedElementId = hit?.Id;
         Invalidate();
         ElementSelected?.Invoke(this, hit);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_dragSession is null)
+            return;
+
+        var session = _dragSession;
+        _dragSession = null;
+        Capture = false;
+
+        var changes = new List<StyleKeyChange>();
+        foreach (var kv in session.InitialKeys)
+        {
+            var cur = _doc.GetEntry("Styles", kv.Key);
+            var def = StyleSchema.Find("Styles", kv.Key);
+            changes.Add(new StyleKeyChange(
+                "Styles",
+                kv.Key,
+                kv.Value.OldEnabled,
+                kv.Value.OldRaw,
+                cur.IsEnabled,
+                cur.IsPresent ? cur.Value : (def?.DefaultRawValue ?? ""),
+                def?.Description));
+        }
+
+        var effective = changes
+            .Where(c => c.OldEnabled != c.NewEnabled || !string.Equals(c.OldValue, c.NewValue, StringComparison.Ordinal))
+            .ToList();
+
+        if (effective.Count > 0)
+            DragEditCommitted?.Invoke(this, new UndoAction($"ドラッグ調整: {session.Element.DisplayName}", effective));
+
+        Invalidate();
+    }
+
+    private void StartDrag(DesignElement element, DragHandleKind handle, Point startMouse)
+    {
+        var b = element.DragBinding!;
+        var keys = new List<string>();
+
+        if (handle is DragHandleKind.Right or DragHandleKind.BottomRight)
+        {
+            if (b.WidthKey is not null) keys.Add(b.WidthKey);
+            else if (b.RightKey is not null) keys.Add(b.RightKey);
+        }
+        if (handle is DragHandleKind.Bottom or DragHandleKind.BottomRight)
+        {
+            if (b.HeightKey is not null) keys.Add(b.HeightKey);
+            else if (b.BottomKey is not null) keys.Add(b.BottomKey);
+        }
+        if (handle == DragHandleKind.Left && b.LeftKey is not null)
+            keys.Add(b.LeftKey);
+        if (handle == DragHandleKind.Top && b.TopKey is not null)
+            keys.Add(b.TopKey);
+
+        if (keys.Count == 0)
+            return;
+
+        var metrics = new StyleMetrics(_doc, _previewDpi);
+        var initial = new Dictionary<string, (bool OldEnabled, string OldRaw, int StartVal, string Unit)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var key in keys)
+        {
+            var entry = _doc.GetEntry("Styles", key);
+            var def = StyleSchema.Find("Styles", key);
+            var raw = entry.IsPresent ? entry.Value : (def?.DefaultRawValue ?? "0");
+            var (val, unit) = StyleSchema.ParseDimension(raw);
+            initial[key] = (entry.IsEnabled, raw, val, unit);
+        }
+
+        _dragSession = new ActiveDragSession
+        {
+            Element = element,
+            Handle = handle,
+            StartMouse = startMouse,
+            EffectiveDpi = metrics.EffectiveDpi,
+            InitialKeys = initial
+        };
+        Capture = true;
+    }
+
+    private void UpdateActiveDrag(Point currentMouse)
+    {
+        var s = _dragSession!;
+        var b = s.Element.DragBinding!;
+        int dx = currentMouse.X - s.StartMouse.X;
+        int dy = currentMouse.Y - s.StartMouse.Y;
+        bool snap4 = (ModifierKeys & Keys.Shift) != 0;
+
+        var statusParts = new List<string>();
+
+        void ApplyDelta(string key, int pixelDelta)
+        {
+            if (!s.InitialKeys.TryGetValue(key, out var init))
+                return;
+
+            int unitDelta = StyleMetrics.FromPixels(pixelDelta, init.Unit, s.EffectiveDpi);
+            int nextVal = Math.Clamp(init.StartVal + unitDelta, b.MinValue, b.MaxValue);
+            if (snap4)
+                nextVal = (int)Math.Round(nextVal / 4.0) * 4;
+
+            var formatted = StyleSchema.FormatDimension(nextVal, init.Unit);
+            var def = StyleSchema.Find("Styles", key);
+            _doc.SetEntry("Styles", key, enabled: true, value: formatted, commentAbove: def?.Description);
+            statusParts.Add($"{key} = {formatted}");
+        }
+
+        if (s.Handle is DragHandleKind.Right or DragHandleKind.BottomRight)
+        {
+            if (b.WidthKey is not null) ApplyDelta(b.WidthKey, dx);
+            else if (b.RightKey is not null) ApplyDelta(b.RightKey, dx);
+        }
+        if (s.Handle is DragHandleKind.Bottom or DragHandleKind.BottomRight)
+        {
+            if (b.HeightKey is not null) ApplyDelta(b.HeightKey, dy);
+            else if (b.BottomKey is not null) ApplyDelta(b.BottomKey, dy);
+        }
+        if (s.Handle == DragHandleKind.Left && b.LeftKey is not null)
+            ApplyDelta(b.LeftKey, dx);
+        if (s.Handle == DragHandleKind.Top && b.TopKey is not null)
+            ApplyDelta(b.TopKey, dy);
+
+        s.LiveStatusText = string.Join("  |  ", statusParts);
+        Invalidate();
+        LiveValueUpdated?.Invoke(this, EventArgs.Empty);
     }
 
     private DesignElement? HitTest(Point pt)
@@ -181,7 +452,31 @@ public sealed class PreviewCanvas : Control
         var metrics = new StyleMetrics(_doc, _previewDpi);
         _elements = [];
 
-        // Compute simulated TVTest main window rect centered in canvas
+        switch (_scene)
+        {
+            case PreviewScene.MainWindow:
+                DrawMainWindowScene(g, metrics);
+                break;
+            case PreviewScene.Panel:
+                DrawPanelScene(g, metrics);
+                break;
+            case PreviewScene.Osd:
+                DrawOsdScene(g, metrics);
+                break;
+            case PreviewScene.ProgramGuide:
+                DrawProgramGuideScene(g, metrics);
+                break;
+            case PreviewScene.HomeDisplay:
+                DrawHomeDisplayScene(g, metrics);
+                break;
+        }
+
+        DrawOverlays(g);
+        DrawHudInfo(g, metrics);
+    }
+
+    private void DrawMainWindowScene(Graphics g, StyleMetrics metrics)
+    {
         int pad = 28;
         int availW = Math.Max(320, Width - pad * 2);
         int availH = Math.Max(220, Height - pad * 2 - 24);
@@ -223,60 +518,51 @@ public sealed class PreviewCanvas : Control
                 "main-window.resizing-margin.top",
                 "main-window.resizing-margin.right",
                 "main-window.resizing-margin.bottom"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                LeftKey = "main-window.resizing-margin.left",
+                TopKey = "main-window.resizing-margin.top",
+                RightKey = "main-window.resizing-margin.right",
+                BottomKey = "main-window.resizing-margin.bottom",
+                MinValue = 0,
+                MaxValue = 32
+            }
         });
 
-        // Drop shadow behind simulated window
         using (var shadowPath = CreateRoundedRectPath(new Rectangle(winRect.X + 4, winRect.Y + 6, winRect.Width, winRect.Height), cornerRadius))
         using (var shadowBrush = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
-        {
             g.FillPath(shadowBrush, shadowPath);
-        }
 
-        // Clip entire window to corner radius
         using (var winPath = CreateRoundedRectPath(winRect, cornerRadius))
         {
             var prevClip = g.Clip;
             g.SetClip(winPath, CombineMode.Intersect);
 
-            // Fill window base
             using (var baseBrush = new SolidBrush(Color.FromArgb(0x12, 0x12, 0x16)))
                 g.FillRectangle(baseBrush, winRect);
 
-            // 1. Title Bar
             var titleBarRect = DrawTitleBar(g, winRect, metrics);
-
-            // 2. Status Bar (at bottom)
             var statusBarRect = DrawStatusBar(g, winRect, metrics);
 
-            // Middle area (SideBar + Video Screen)
             int midTop = titleBarRect.Bottom;
             int midHeight = Math.Max(40, statusBarRect.Top - midTop);
             int videoLeft = winRect.Left;
 
-            // 3. Side Bar (optional)
             if (_showSideBar)
             {
                 var sideBarRect = DrawSideBar(g, new Rectangle(winRect.Left, midTop, 0, midHeight), metrics);
                 videoLeft = sideBarRect.Right;
             }
 
-            // 4. Video Screen + Notification Bar
             var screenOuter = new Rectangle(videoLeft, midTop, Math.Max(40, winRect.Right - videoLeft), midHeight);
             DrawScreenAndNotification(g, screenOuter, metrics);
 
             g.Clip = prevClip;
 
-            // Window outer frame border
             using var framePen = new Pen(_colors.WindowFrame, 1.5f);
             g.DrawPath(framePen, winPath);
         }
-
-        // Draw hover & selection Box Model overlays on top
-        DrawOverlays(g);
-
-        // Draw top HUD bar info
-        DrawHudInfo(g, metrics);
     }
 
     private Rectangle DrawTitleBar(Graphics g, Rectangle winRect, StyleMetrics m)
@@ -331,10 +617,18 @@ public sealed class PreviewCanvas : Control
                 "title-bar.padding.top",
                 "title-bar.padding.right",
                 "title-bar.padding.bottom"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                LeftKey = "title-bar.padding.left",
+                TopKey = "title-bar.padding.top",
+                RightKey = "title-bar.padding.right",
+                BottomKey = "title-bar.padding.bottom",
+                MinValue = 0,
+                MaxValue = 32
+            }
         });
 
-        // Icon
         int iconOuterX = tbContent.Left;
         int iconOuterY = tbContent.Top + (tbContent.Height - (iconH + iconMargin.Vertical)) / 2;
         var iconMarginRect = new Rectangle(iconOuterX, iconOuterY, iconW + iconMargin.Horizontal, iconH + iconMargin.Vertical);
@@ -362,10 +656,18 @@ public sealed class PreviewCanvas : Control
                 "title-bar.icon.margin.top",
                 "title-bar.icon.margin.right",
                 "title-bar.icon.margin.bottom"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                WidthKey = "title-bar.icon.width",
+                HeightKey = "title-bar.icon.height",
+                LeftKey = "title-bar.icon.margin.left",
+                TopKey = "title-bar.icon.margin.top",
+                MinValue = 8,
+                MaxValue = 48
+            }
         });
 
-        // Buttons (Minimize, Maximize, Close) on right
         int totalBtnsW = btnW * 3;
         int btnsStartX = Math.Max(iconMarginRect.Right + 8, tbContent.Right - totalBtnsW);
         int btnY = tbContent.Top + (tbContent.Height - btnH) / 2;
@@ -397,10 +699,16 @@ public sealed class PreviewCanvas : Control
                 "title-bar.button.padding.top",
                 "title-bar.button.padding.right",
                 "title-bar.button.padding.bottom"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                WidthKey = "title-bar.button.icon.width",
+                HeightKey = "title-bar.button.icon.height",
+                MinValue = 6,
+                MaxValue = 36
+            }
         });
 
-        // Label
         int labelX = iconMarginRect.Right;
         int labelW = Math.Max(20, btnsStartX - labelX);
         int labelOuterY = tbContent.Top + (tbContent.Height - (labelH + labelMargin.Vertical)) / 2;
@@ -434,7 +742,15 @@ public sealed class PreviewCanvas : Control
                 "title-bar.label.margin.right",
                 "title-bar.label.margin.bottom",
                 "title-bar.label.extra-height"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                LeftKey = "title-bar.label.margin.left",
+                TopKey = "title-bar.label.margin.top",
+                BottomKey = "title-bar.label.extra-height",
+                MinValue = 0,
+                MaxValue = 32
+            }
         });
 
         return tbRect;
@@ -450,13 +766,13 @@ public sealed class PreviewCanvas : Control
 
         switch (index)
         {
-            case 0: // Minimize
+            case 0:
                 g.DrawLine(pen, gr.Left, gr.Bottom - 2, gr.Right, gr.Bottom - 2);
                 break;
-            case 1: // Maximize
+            case 1:
                 g.DrawRectangle(pen, gr);
                 break;
-            case 2: // Close
+            case 2:
                 g.DrawLine(pen, gr.Left, gr.Top, gr.Right, gr.Bottom);
                 g.DrawLine(pen, gr.Right, gr.Top, gr.Left, gr.Bottom);
                 break;
@@ -520,7 +836,13 @@ public sealed class PreviewCanvas : Control
                     MarginRect = sepRect,
                     Bounds = sepRect,
                     ContentRect = sepRect,
-                    RelatedKeys = ["side-bar.separator.width"]
+                    RelatedKeys = ["side-bar.separator.width"],
+                    DragBinding = new ElementDragBinding
+                    {
+                        HeightKey = "side-bar.separator.width",
+                        MinValue = 2,
+                        MaxValue = 32
+                    }
                 });
                 y += sepW;
             }
@@ -552,7 +874,14 @@ public sealed class PreviewCanvas : Control
                         "side-bar.item.padding.top",
                         "side-bar.item.padding.right",
                         "side-bar.item.padding.bottom"
-                    ]
+                    ],
+                    DragBinding = new ElementDragBinding
+                    {
+                        WidthKey = "side-bar.item.icon.width",
+                        HeightKey = "side-bar.item.icon.height",
+                        MinValue = 8,
+                        MaxValue = 48
+                    }
                 });
             }
 
@@ -566,7 +895,6 @@ public sealed class PreviewCanvas : Control
     {
         var itemPad = m.GetMargins("status-bar.item.padding");
         int textExtraH = Math.Clamp(m.GetPx("status-bar.item.text.extra-height", 4), 0, 32);
-        int iconW = Math.Clamp(m.GetPx("status-bar.item.icon.width", 16), 8, 48);
         int iconH = Math.Clamp(m.GetPx("status-bar.item.icon.height", 16), 8, 48);
 
         int volBarH = Math.Clamp(m.GetPx("status-bar.volume.bar.height", 8), 2, 32);
@@ -610,7 +938,6 @@ public sealed class PreviewCanvas : Control
         using var sepPen = new Pen(_colors.StatusBorder, 1);
         using var sf = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
 
-        // Item 1: Channel
         int x = barRect.Left;
         int chW = 140;
         var chRect = new Rectangle(x, barRect.Top, chW, barRect.Height);
@@ -636,11 +963,18 @@ public sealed class PreviewCanvas : Control
                 "status-bar.item.text.extra-height",
                 "status-bar.item.icon.width",
                 "status-bar.item.icon.height"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                LeftKey = "status-bar.item.padding.left",
+                TopKey = "status-bar.item.padding.top",
+                BottomKey = "status-bar.item.text.extra-height",
+                MinValue = 0,
+                MaxValue = 32
+            }
         });
         x += chW;
 
-        // Item 2: Volume Bar
         int volW = 110;
         var volItemRect = new Rectangle(x, barRect.Top, volW, barRect.Height);
         int totalBarH = volBarH + volPad.Vertical + volBorder * 2;
@@ -682,11 +1016,16 @@ public sealed class PreviewCanvas : Control
                 "status-bar.volume.bar.padding.right",
                 "status-bar.volume.bar.padding.bottom",
                 "status-bar.volume.bar.border.width"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                HeightKey = "status-bar.volume.bar.height",
+                MinValue = 2,
+                MaxValue = 32
+            }
         });
         x += volW;
 
-        // Item 3: Sample Rec/Resolution/Clock text
         var restRect = new Rectangle(x + itemPad.Left, barRect.Top + itemPad.Top, Math.Max(10, barRect.Right - x - itemPad.Horizontal), Math.Max(10, barRect.Height - itemPad.Vertical));
         g.DrawString("Stereo   |   1920 x 1080 (50%)   |   12:00:00", font, textBrush, restRect, sf);
 
@@ -708,7 +1047,6 @@ public sealed class PreviewCanvas : Control
         using (var bgBrush = new LinearGradientBrush(videoRect, Color.FromArgb(24, 34, 52), Color.FromArgb(14, 18, 28), LinearGradientMode.ForwardDiagonal))
             g.FillRectangle(bgBrush, videoRect);
 
-        // Subtle broadcast placeholder text
         using (var font = new Font("Yu Gothic UI", 11f, FontStyle.Regular))
         using (var textBrush = new SolidBrush(Color.FromArgb(110, 220, 230, 245)))
         using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
@@ -731,13 +1069,21 @@ public sealed class PreviewCanvas : Control
                 "screen.margin.top",
                 "screen.margin.right",
                 "screen.margin.bottom"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                LeftKey = "screen.margin.left",
+                TopKey = "screen.margin.top",
+                RightKey = "screen.margin.right",
+                BottomKey = "screen.margin.bottom",
+                MinValue = 0,
+                MaxValue = 48
+            }
         });
 
         if (!_showNotificationBar)
             return;
 
-        // Notification Bar at top of video area
         var nbPad = m.GetMargins("notification-bar.padding");
         int nbIconW = Math.Clamp(m.GetPx("notification-bar.icon.width", 16), 8, 48);
         int nbIconH = Math.Clamp(m.GetPx("notification-bar.icon.height", 16), 8, 48);
@@ -806,7 +1152,15 @@ public sealed class PreviewCanvas : Control
                 "notification-bar.text.margin.right",
                 "notification-bar.text.margin.bottom",
                 "notification-bar.text.extra-height"
-            ]
+            ],
+            DragBinding = new ElementDragBinding
+            {
+                LeftKey = "notification-bar.padding.left",
+                TopKey = "notification-bar.padding.top",
+                BottomKey = "notification-bar.text.extra-height",
+                MinValue = 0,
+                MaxValue = 32
+            }
         });
     }
 
@@ -826,7 +1180,6 @@ public sealed class PreviewCanvas : Control
 
         if (_showBoxModel)
         {
-            // Margin area (orange translucent)
             if (selected.MarginRect != selected.Bounds)
             {
                 using var marginRegion = new Region(selected.MarginRect);
@@ -835,7 +1188,6 @@ public sealed class PreviewCanvas : Control
                 g.FillRegion(marginBrush, marginRegion);
             }
 
-            // Padding area (green translucent)
             if (selected.Bounds != selected.ContentRect && selected.ContentRect.Width > 0 && selected.ContentRect.Height > 0)
             {
                 using var padRegion = new Region(selected.Bounds);
@@ -845,25 +1197,25 @@ public sealed class PreviewCanvas : Control
             }
         }
 
-        // Cyan selection outline + corner handles
         using (var selPen = new Pen(Color.FromArgb(0x00, 0xBC, 0xF2), 2f))
             g.DrawRectangle(selPen, selected.Bounds);
 
-        using (var handleBrush = new SolidBrush(Color.White))
-        using (var handlePen = new Pen(Color.FromArgb(0x00, 0x78, 0xD7), 1f))
+        // Draw interactive drag handles (highlighted in gold/white if draggable)
+        using (var handleBrush = new SolidBrush(Color.FromArgb(0xFF, 0xD8, 0x4D)))
+        using (var handlePen = new Pen(Color.FromArgb(0x00, 0x5A, 0x9E), 1.2f))
         {
-            var b = selected.Bounds;
-            Point[] corners = [new(b.Left, b.Top), new(b.Right, b.Top), new(b.Left, b.Bottom), new(b.Right, b.Bottom)];
-            foreach (var pt in corners)
+            foreach (var (_, rect) in GetHandlesForElement(selected))
             {
-                var hr = new Rectangle(pt.X - 3, pt.Y - 3, 6, 6);
-                g.FillRectangle(handleBrush, hr);
-                g.DrawRectangle(handlePen, hr);
+                g.FillRectangle(handleBrush, rect);
+                g.DrawRectangle(handlePen, rect);
             }
         }
 
-        // Floating dimension badge
-        var tagText = $"{selected.DisplayName}  ({selected.Bounds.Width} × {selected.Bounds.Height} px)";
+        var tagText = _dragSession is not null && !string.IsNullOrEmpty(_dragSession.LiveStatusText)
+            ? $"ドラッグ中: {_dragSession.LiveStatusText}  (Shift: 4刻み)"
+            : $"{selected.DisplayName}  ({selected.Bounds.Width} × {selected.Bounds.Height} px)" +
+              (selected.DragBinding?.HasAnyHandle == true ? "  [黄ハンドルでドラッグ調整可]" : "");
+
         using var tagFont = new Font("Yu Gothic UI", 8.5f, FontStyle.Bold);
         var textSize = g.MeasureString(tagText, tagFont);
         int tagX = Math.Clamp(selected.Bounds.Left, 8, Math.Max(8, Width - (int)textSize.Width - 16));
@@ -872,7 +1224,7 @@ public sealed class PreviewCanvas : Control
             tagY = Math.Min(Height - (int)textSize.Height - 8, selected.Bounds.Bottom + 6);
 
         var tagRect = new Rectangle(tagX, tagY, (int)textSize.Width + 10, (int)textSize.Height + 4);
-        using (var tagBg = new SolidBrush(Color.FromArgb(220, 0, 110, 185)))
+        using (var tagBg = new SolidBrush(_dragSession is not null ? Color.FromArgb(235, 195, 120, 0) : Color.FromArgb(220, 0, 110, 185)))
             g.FillRectangle(tagBg, tagRect);
         using (var tagFg = new SolidBrush(Color.White))
             g.DrawString(tagText, tagFont, tagFg, tagRect.Left + 5, tagRect.Top + 2);
@@ -882,13 +1234,23 @@ public sealed class PreviewCanvas : Control
     {
         var forcedDpi = m.GetForcedDpiFromSettings();
         var dpiNote = forcedDpi.HasValue
-            ? $"DPI: {forcedDpi.Value} ([Settings] DPI 固定)"
-            : $"プレビュー DPI: {_previewDpi} ({_previewDpi * 100 / 96}%)";
+            ? $"DPI: {forcedDpi.Value} ([Settings] 固定)"
+            : $"DPI: {_previewDpi} ({_previewDpi * 100 / 96}%)";
 
-        var info = $"{dpiNote}  |  配色: {_colors.SourceName}  |  パーツをクリックで選択・右ペイン連動";
+        var sceneName = _scene switch
+        {
+            PreviewScene.MainWindow => "メインウィンドウ",
+            PreviewScene.Panel => "パネル",
+            PreviewScene.Osd => "OSD",
+            PreviewScene.ProgramGuide => "EPG 番組表",
+            PreviewScene.HomeDisplay => "ホーム/チャンネル選択画面",
+            _ => ""
+        };
+
+        var info = $"[{sceneName}]  {dpiNote}  |  配色: {_colors.SourceName}  |  クリック選択・黄ハンドルをドラッグで直接調整";
 
         using var font = new Font("Yu Gothic UI", 8.5f);
-        using var bg = new SolidBrush(Color.FromArgb(165, 20, 20, 24));
+        using var bg = new SolidBrush(Color.FromArgb(175, 20, 20, 24));
         using var fg = new SolidBrush(Color.FromArgb(215, 225, 235));
         g.FillRectangle(bg, 0, 0, Width, 22);
         g.DrawString(info, font, fg, 8, 3);

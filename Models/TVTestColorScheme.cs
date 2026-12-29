@@ -33,6 +33,30 @@ public sealed class TVTestColorScheme
     public Color NotificationBarBack2 { get; private set; } = Color.FromArgb(0x14, 0x14, 0x14);
     public Color NotificationBarText { get; private set; } = Color.FromArgb(0xCC, 0xCC, 0xCC);
 
+    // Panel colors
+    public Color PanelBack { get; private set; } = Color.FromArgb(0x22, 0x22, 0x22);
+    public Color PanelText { get; private set; } = Color.FromArgb(0xB0, 0xB0, 0xB0);
+    public Color PanelTitleBack { get; private set; } = Color.FromArgb(0x2C, 0x2C, 0x2C);
+    public Color PanelTitleText { get; private set; } = Color.FromArgb(0xCC, 0xCC, 0xCC);
+    public Color PanelTabBack { get; private set; } = Color.FromArgb(0x26, 0x26, 0x26);
+    public Color PanelCurTabBack { get; private set; } = Color.FromArgb(0x1E, 0x75, 0xBB);
+    public Color PanelCurTabText { get; private set; } = Color.FromArgb(0xEE, 0xEE, 0xEE);
+
+    // Program Guide colors
+    public Color ProgramGuideBack { get; private set; } = Color.FromArgb(0x33, 0x33, 0x33);
+    public Color ProgramGuideChannelBack { get; private set; } = Color.FromArgb(0x24, 0x24, 0x24);
+    public Color ProgramGuideChannelText { get; private set; } = Color.FromArgb(0xCC, 0xCC, 0xCC);
+    public Color ProgramGuideTimeBack { get; private set; } = Color.FromArgb(0x20, 0x20, 0x20);
+    public Color ProgramGuideTimeText { get; private set; } = Color.FromArgb(0xCC, 0xCC, 0xCC);
+    public Color ProgramGuideCurTimeLine { get; private set; } = Color.FromArgb(0x00, 0xBC, 0xF2);
+    public Color ProgramGuideHighlightBorder { get; private set; } = Color.FromArgb(0x66, 0x66, 0xFF);
+    public Color EpgNews { get; private set; } = Color.FromArgb(0xFF, 0xFF, 0xE0);
+    public Color EpgAnime { get; private set; } = Color.FromArgb(0xFF, 0xE0, 0xFF);
+    public Color EpgDrama { get; private set; } = Color.FromArgb(0xFF, 0xE0, 0xE0);
+
+    // OSD
+    public Color OsdTextColor { get; private set; } = Color.FromArgb(0x00, 0xFF, 0x00);
+
     public static TVTestColorScheme CreateDefault() => new();
 
     public static TVTestColorScheme LoadFromCompanionIni(string? styleIniPath)
@@ -50,7 +74,7 @@ public sealed class TVTestColorScheme
 
         try
         {
-            var colors = ReadColorSchemeSection(tvTestIni);
+            var colors = ReadColors(tvTestIni);
             if (colors.Count == 0)
                 return CreateDefault();
 
@@ -114,6 +138,45 @@ public sealed class TVTestColorScheme
             if (TryGet(colors, "NotificationBarText", out c))
                 scheme.NotificationBarText = c;
 
+            if (TryGet(colors, "PanelBack", out c))
+                scheme.PanelBack = c;
+            if (TryGet(colors, "PanelText", out c))
+                scheme.PanelText = c;
+            if (TryGet(colors, "PanelTitleBack", out c))
+                scheme.PanelTitleBack = c;
+            if (TryGet(colors, "PanelTitleText", out c))
+                scheme.PanelTitleText = c;
+            if (TryGet(colors, "PanelTabBack", out c))
+                scheme.PanelTabBack = c;
+            if (TryGet(colors, "PanelCurTabBack", out c))
+                scheme.PanelCurTabBack = c;
+            if (TryGet(colors, "PanelCurTabText", out c))
+                scheme.PanelCurTabText = c;
+
+            if (TryGet(colors, "ProgramGuideBack", out c))
+                scheme.ProgramGuideBack = c;
+            if (TryGet(colors, "ProgramGuideChannelBack", out c))
+                scheme.ProgramGuideChannelBack = c;
+            if (TryGet(colors, "ProgramGuideChannelText", out c))
+                scheme.ProgramGuideChannelText = c;
+            if (TryGet(colors, "ProgramGuideTimeBack", out c))
+                scheme.ProgramGuideTimeBack = c;
+            if (TryGet(colors, "ProgramGuideTimeText", out c))
+                scheme.ProgramGuideTimeText = c;
+            if (TryGet(colors, "ProgramGuideCurTimeLine", out c))
+                scheme.ProgramGuideCurTimeLine = c;
+            if (TryGet(colors, "ProgramGuideHighlightBorder", out c))
+                scheme.ProgramGuideHighlightBorder = c;
+            if (TryGet(colors, "EPGContentNews", out c))
+                scheme.EpgNews = c;
+            if (TryGet(colors, "EPGContentAnime", out c))
+                scheme.EpgAnime = c;
+            if (TryGet(colors, "EPGContentDrama", out c))
+                scheme.EpgDrama = c;
+
+            if (TryGet(colors, "OSDTextColor", out c))
+                scheme.OsdTextColor = c;
+
             return scheme;
         }
         catch
@@ -122,7 +185,7 @@ public sealed class TVTestColorScheme
         }
     }
 
-    private static Dictionary<string, Color> ReadColorSchemeSection(string iniPath)
+    private static Dictionary<string, Color> ReadColors(string iniPath)
     {
         var result = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
         var bytes = File.ReadAllBytes(iniPath);
@@ -137,7 +200,7 @@ public sealed class TVTestColorScheme
             text = Encoding.GetEncoding(932).GetString(bytes);
         }
 
-        bool inSection = false;
+        string section = string.Empty;
         foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
         {
             var line = rawLine.Trim();
@@ -146,11 +209,12 @@ public sealed class TVTestColorScheme
 
             if (line.StartsWith('[') && line.EndsWith(']'))
             {
-                inSection = line.Equals("[ColorScheme]", StringComparison.OrdinalIgnoreCase);
+                section = line[1..^1].Trim();
                 continue;
             }
 
-            if (!inSection)
+            if (!section.Equals("ColorScheme", StringComparison.OrdinalIgnoreCase) &&
+                !section.Equals("Settings", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             int eq = line.IndexOf('=');

@@ -175,8 +175,9 @@ public sealed partial class StyleIniDocument
 
     public void SetEntry(string section, string key, bool enabled, string value, string? commentAbove = null)
     {
-        // Find active entry first, otherwise commented entry
-        IniLine? target = null;
+        var activeMatches = new List<IniLine>();
+        IniLine? firstCommented = null;
+
         foreach (var line in Lines)
         {
             if (line.Kind == IniLineKind.Entry &&
@@ -184,27 +185,91 @@ public sealed partial class StyleIniDocument
                 string.Equals(line.Key, key, StringComparison.OrdinalIgnoreCase))
             {
                 if (!line.IsCommented)
-                {
-                    target = line;
-                    break;
-                }
-                target ??= line;
+                    activeMatches.Add(line);
+                else
+                    firstCommented ??= line;
             }
         }
 
-        if (target is not null)
+        if (activeMatches.Count > 0)
         {
-            target.IsCommented = !enabled;
-            target.Value = value;
-            target.RawText = target.Format();
+            if (!enabled)
+            {
+                // Comment out ALL active duplicates so disabling actually takes effect
+                foreach (var m in activeMatches)
+                {
+                    m.IsCommented = true;
+                    m.RawText = m.Format();
+                }
+                activeMatches[0].Value = value;
+                activeMatches[0].RawText = activeMatches[0].Format();
+                return;
+            }
+
+            // Update first active entry and comment out any additional active duplicates
+            activeMatches[0].IsCommented = false;
+            activeMatches[0].Value = value;
+            activeMatches[0].RawText = activeMatches[0].Format();
+            for (int i = 1; i < activeMatches.Count; i++)
+            {
+                activeMatches[i].IsCommented = true;
+                activeMatches[i].RawText = activeMatches[i].Format();
+            }
             return;
         }
 
-        // Not present in file yet: only insert if enabled (or explicitly needed)
+        if (firstCommented is not null)
+        {
+            firstCommented.IsCommented = !enabled;
+            firstCommented.Value = value;
+            firstCommented.RawText = firstCommented.Format();
+            return;
+        }
+
+        // Not present in file yet: only insert if enabled
         if (!enabled)
             return;
 
         InsertEntryIntoSection(section, key, enabled, value, commentAbove);
+    }
+
+    public void RemoveEntry(string section, string key, string? autoCommentAbove = null)
+    {
+        int idx = Lines.FindLastIndex(line =>
+            line.Kind == IniLineKind.Entry &&
+            string.Equals(line.Section, section, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(line.Key, key, StringComparison.OrdinalIgnoreCase));
+
+        if (idx < 0)
+            return;
+
+        Lines.RemoveAt(idx);
+
+        // Remove matching auto-inserted comment block directly above, if present
+        if (!string.IsNullOrWhiteSpace(autoCommentAbove))
+        {
+            var commentLines = autoCommentAbove
+                .Replace("\r\n", "\n")
+                .Split('\n')
+                .Select(c => c.StartsWith(";;", StringComparison.Ordinal) ? c : $";; {c}")
+                .ToArray();
+
+            if (idx >= commentLines.Length)
+            {
+                bool allMatch = true;
+                for (int i = 0; i < commentLines.Length; i++)
+                {
+                    var l = Lines[idx - commentLines.Length + i];
+                    if (l.Kind != IniLineKind.Comment || l.RawText != commentLines[i])
+                    {
+                        allMatch = false;
+                        break;
+                    }
+                }
+                if (allMatch)
+                    Lines.RemoveRange(idx - commentLines.Length, commentLines.Length);
+            }
+        }
     }
 
     private void InsertEntryIntoSection(string section, string key, bool enabled, string value, string? commentAbove)
@@ -351,50 +416,56 @@ public sealed partial class StyleIniDocument
         var oldLines = OriginalContent.Replace("\r\n", "\n").Split('\n');
         var newLines = ToText().Replace("\r\n", "\n").Split('\n');
 
+        int n = oldLines.Length;
+        int m = newLines.Length;
+
+        // Trim common prefix and suffix to keep LCS table tiny
+        int prefix = 0;
+        while (prefix < n && prefix < m && oldLines[prefix] == newLines[prefix])
+            prefix++;
+
+        int suffix = 0;
+        while (suffix < n - prefix && suffix < m - prefix && oldLines[n - 1 - suffix] == newLines[m - 1 - suffix])
+            suffix++;
+
+        int midN = n - prefix - suffix;
+        int midM = m - prefix - suffix;
+
         var result = new List<string>();
-        int max = Math.Max(oldLines.Length, newLines.Length);
-        int i = 0, j = 0;
+        if (midN == 0 && midM == 0)
+            return result;
 
-        // Simple readable line diff
-        var oldSet = new Dictionary<string, int>();
-        for (int idx = 0; idx < oldLines.Length; idx++)
-            oldSet.TryAdd(oldLines[idx], idx);
-
-        while (i < oldLines.Length || j < newLines.Length)
+        // Standard DP LCS over the differing middle region
+        var dp = new int[midN + 1, midM + 1];
+        for (int i = midN - 1; i >= 0; i--)
         {
-            if (i < oldLines.Length && j < newLines.Length && oldLines[i] == newLines[j])
+            for (int j = midM - 1; j >= 0; j--)
             {
-                i++;
-                j++;
-                continue;
+                if (oldLines[prefix + i] == newLines[prefix + j])
+                    dp[i, j] = dp[i + 1, j + 1] + 1;
+                else
+                    dp[i, j] = Math.Max(dp[i + 1, j], dp[i, j + 1]);
             }
+        }
 
-            if (j < newLines.Length && (i >= oldLines.Length || (j + 1 < newLines.Length && oldLines[i] == newLines[j + 1])))
+        int ai = 0, bi = 0;
+        while (ai < midN || bi < midM)
+        {
+            if (ai < midN && bi < midM && oldLines[prefix + ai] == newLines[prefix + bi])
             {
-                result.Add($"+ {newLines[j]}");
-                j++;
+                ai++;
+                bi++;
             }
-            else if (i < oldLines.Length && (j >= newLines.Length || (i + 1 < oldLines.Length && oldLines[i + 1] == newLines[j])))
+            else if (bi < midM && (ai == midN || dp[ai, bi + 1] >= dp[ai + 1, bi]))
             {
-                result.Add($"- {oldLines[i]}");
-                i++;
+                result.Add($"+ {newLines[prefix + bi]}");
+                bi++;
             }
             else
             {
-                if (i < oldLines.Length)
-                {
-                    result.Add($"- {oldLines[i]}");
-                    i++;
-                }
-                if (j < newLines.Length)
-                {
-                    result.Add($"+ {newLines[j]}");
-                    j++;
-                }
+                result.Add($"- {oldLines[prefix + ai]}");
+                ai++;
             }
-
-            if (result.Count > max * 2)
-                break;
         }
 
         return result;

@@ -7,7 +7,8 @@ public sealed record StyleKeyChange(
     string OldValue,
     bool NewEnabled,
     string NewValue,
-    string? CommentAbove = null);
+    string? CommentAbove = null,
+    bool OldPresent = true);
 
 public sealed record UndoAction(string Description, IReadOnlyList<StyleKeyChange> Changes);
 
@@ -39,8 +40,14 @@ public sealed class UndoManager
             return null;
 
         var action = _undoStack.Pop();
-        foreach (var c in action.Changes)
-            doc.SetEntry(c.Section, c.Key, c.OldEnabled, c.OldValue, c.CommentAbove);
+        for (int i = action.Changes.Count - 1; i >= 0; i--)
+        {
+            var c = action.Changes[i];
+            if (!c.OldPresent)
+                doc.RemoveEntry(c.Section, c.Key, c.CommentAbove);
+            else
+                doc.SetEntry(c.Section, c.Key, c.OldEnabled, c.OldValue, c.CommentAbove);
+        }
         _redoStack.Push(action);
         return action;
     }

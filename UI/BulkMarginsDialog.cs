@@ -14,7 +14,7 @@ public sealed class BulkMarginsDialog : Form
     public BulkMarginsDialog(string prefix, StyleIniDocument doc)
     {
         Text = $"4方向一括設定: {prefix}";
-        Size = new Size(420, 310);
+        ClientSize = new Size(404, 271);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -146,5 +146,6 @@ public sealed class BulkMarginsDialog : Form
         CancelButton = cancelBtn;
 
         Controls.AddRange([quickGroup, sidesGroup, okBtn, cancelBtn]);
+        DialogScaling.Apply(this);
     }
 }

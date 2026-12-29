@@ -34,7 +34,7 @@ public sealed class PresetManagerDialog : Form
         };
         Load += (_, _) =>
         {
-            split.SplitterDistance = Math.Clamp(260, split.Panel1MinSize, Math.Max(split.Panel1MinSize, split.Width - split.Panel2MinSize));
+            split.SplitterDistance = Math.Clamp(LogicalToDeviceUnits(260), split.Panel1MinSize, Math.Max(split.Panel1MinSize, split.Width - split.Panel2MinSize));
         };
 
         _listBox = new ListBox
@@ -105,6 +105,7 @@ public sealed class PresetManagerDialog : Form
 
         Controls.Add(split);
         Controls.Add(bottomPanel);
+        DialogScaling.Apply(this);
 
         RefreshPresets(0);
     }
@@ -158,7 +159,7 @@ public sealed class PresetManagerDialog : Form
         using var form = new Form
         {
             Text = "プリセット保存",
-            Size = new Size(440, 200),
+            ClientSize = new Size(424, 161),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
@@ -175,6 +176,7 @@ public sealed class PresetManagerDialog : Form
         form.Controls.AddRange([nameLbl, nameBox, descLbl, descBox, ok, cancel]);
         form.AcceptButton = ok;
         form.CancelButton = cancel;
+        DialogScaling.Apply(form);
 
         if (form.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(nameBox.Text))
             return;

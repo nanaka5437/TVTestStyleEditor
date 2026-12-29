@@ -80,6 +80,7 @@ public sealed class ProfileManagerDialog : Form
         Controls.Add(_listView);
         Controls.Add(rightPanel);
         Controls.Add(bottomPanel);
+        DialogScaling.Apply(this);
 
         RefreshList();
     }
@@ -249,7 +250,7 @@ public sealed class ProfileManagerDialog : Form
         using var form = new Form
         {
             Text = title,
-            Size = new Size(420, 150),
+            ClientSize = new Size(404, 111),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
@@ -264,6 +265,7 @@ public sealed class ProfileManagerDialog : Form
         form.Controls.AddRange([lbl, tb, ok, cancel]);
         form.AcceptButton = ok;
         form.CancelButton = cancel;
+        DialogScaling.Apply(form);
 
         return form.ShowDialog(this) == DialogResult.OK ? tb.Text : null;
     }

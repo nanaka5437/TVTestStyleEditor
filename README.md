@@ -65,6 +65,7 @@ TVTestStyleEditor/
 │   └── Template.style.ini      # Official TVTest style template (UTF-8)
 ├── UI/
 │   ├── BulkMarginsDialog.cs    # 4-side margin/padding bulk editor
+│   ├── DialogScaling.cs        # High-DPI scaling for dialogs
 │   ├── DiffSyncDialog.cs       # Side-by-side file comparison & sync dialog
 │   ├── MainForm.cs             # 3-pane main designer window
 │   ├── PresetManagerDialog.cs  # Preset browser, saver & applier

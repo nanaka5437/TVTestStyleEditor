@@ -18,12 +18,17 @@ public sealed class MainForm : Form
 
     private readonly AppConfig _config;
     private StyleIniDocument _doc;
+    private TVTestColorScheme _companionColors = TVTestColorScheme.CreateDefault();
     private bool _suppressEvents;
 
     private readonly ToolStripComboBox _profileCombo;
+    private readonly ToolStripButton _previewToggleButton;
     private readonly TextBox _searchBox;
     private readonly CheckBox _onlyEnabledCheck;
     private readonly TreeView _categoryTree;
+    private readonly SplitContainer _designerSplit;
+    private readonly PreviewCanvas _previewCanvas;
+    private readonly CheckBox _useCompanionColorsCheck;
     private readonly DataGridView _grid;
     private readonly Label _categoryHeaderLabel;
     private readonly Label _descriptionLabel;
@@ -38,8 +43,10 @@ public sealed class MainForm : Form
     private ToolStripMenuItem _themeDarkItem = null!;
     private ToolStripMenuItem _themeLightItem = null!;
     private ToolStripMenuItem _backupMenuItem = null!;
+    private ToolStripMenuItem _previewMenuItem = null!;
 
     private string _selectedCategory = "メインウィンドウ";
+    private DesignElement? _selectedDesignElement;
     private List<StyleFieldDefinition> _visibleFields = [];
 
     public MainForm(AppConfig config, string? initialFile)
@@ -48,8 +55,8 @@ public sealed class MainForm : Form
         _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText);
 
         Text = "TVTest Style Editor";
-        Size = new Size(1160, 740);
-        MinimumSize = new Size(860, 540);
+        Size = new Size(1420, 820);
+        MinimumSize = new Size(960, 580);
         StartPosition = FormStartPosition.CenterScreen;
         AllowDrop = true;
         KeyPreview = true;
@@ -58,7 +65,7 @@ public sealed class MainForm : Form
         _boldCellFont = new Font(Font, FontStyle.Bold);
 
         var menuStrip = BuildMenuStrip();
-        var toolStrip = BuildToolStrip(out _profileCombo);
+        var toolStrip = BuildToolStrip(out _profileCombo, out _previewToggleButton);
 
         // Search & filter bar
         var filterPanel = new Panel
@@ -81,7 +88,11 @@ public sealed class MainForm : Form
             Width = 300,
             PlaceholderText = "キー名・説明・カテゴリで絞り込み..."
         };
-        _searchBox.TextChanged += (_, _) => RebuildGridRows();
+        _searchBox.TextChanged += (_, _) =>
+        {
+            _selectedDesignElement = null;
+            RebuildGridRows();
+        };
 
         _onlyEnabledCheck = new CheckBox
         {
@@ -93,13 +104,13 @@ public sealed class MainForm : Form
 
         filterPanel.Controls.AddRange([searchLabel, _searchBox, _onlyEnabledCheck]);
 
-        // Main SplitContainer
-        var split = new SplitContainer
+        // Outer SplitContainer: Left Tree | Right (Preview + Property Grid)
+        var outerSplit = new SplitContainer
         {
             Dock = DockStyle.Fill,
             FixedPanel = FixedPanel.Panel1,
-            SplitterDistance = 240,
-            Panel1MinSize = 180
+            SplitterDistance = 220,
+            Panel1MinSize = 170
         };
 
         _categoryTree = new TreeView
@@ -116,10 +127,38 @@ public sealed class MainForm : Form
             if (_suppressEvents || e.Node?.Tag is not string tag)
                 return;
             _selectedCategory = tag;
+            _selectedDesignElement = null;
             RebuildGridRows();
+            if (tag is not AllCategoryTag and not CustomCategoryTag)
+                _previewCanvas?.HighlightByCategory(tag);
         };
-        split.Panel1.Controls.Add(_categoryTree);
+        outerSplit.Panel1.Controls.Add(_categoryTree);
 
+        // Inner SplitContainer: Center PreviewCanvas | Right Property DataGridView
+        _designerSplit = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,
+            SplitterDistance = 560,
+            Panel1MinSize = 320,
+            Panel2MinSize = 360
+        };
+
+        // Preview pane
+        var previewHost = new Panel { Dock = DockStyle.Fill };
+        var previewBar = BuildPreviewToolbar(out _useCompanionColorsCheck);
+
+        _previewCanvas = new PreviewCanvas(_doc)
+        {
+            Dock = DockStyle.Fill
+        };
+        _previewCanvas.ElementSelected += OnPreviewElementSelected;
+
+        previewHost.Controls.Add(_previewCanvas);
+        previewHost.Controls.Add(previewBar);
+        _designerSplit.Panel1.Controls.Add(previewHost);
+
+        // Right property grid pane
         var rightContainer = new Panel { Dock = DockStyle.Fill };
         _categoryHeaderLabel = new Label
         {
@@ -142,14 +181,16 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             AutoEllipsis = true,
-            Text = "項目を選択すると詳細説明が表示されます。チェックを入れると ; を外してデフォルト値を上書きします。"
+            Text = "プレビューのパーツをクリックするか、右の一覧から項目を選択してください。"
         };
         descPanel.Controls.Add(_descriptionLabel);
 
         rightContainer.Controls.Add(_grid);
         rightContainer.Controls.Add(_categoryHeaderLabel);
         rightContainer.Controls.Add(descPanel);
-        split.Panel2.Controls.Add(rightContainer);
+        _designerSplit.Panel2.Controls.Add(rightContainer);
+
+        outerSplit.Panel2.Controls.Add(_designerSplit);
 
         // StatusStrip
         var statusStrip = new StatusStrip();
@@ -158,7 +199,7 @@ public sealed class MainForm : Form
         _statusEncodingLabel = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Left };
         statusStrip.Items.AddRange([_statusFileLabel, _statusCountLabel, _statusEncodingLabel]);
 
-        Controls.Add(split);
+        Controls.Add(outerSplit);
         Controls.Add(filterPanel);
         Controls.Add(toolStrip);
         Controls.Add(menuStrip);
@@ -189,7 +230,100 @@ public sealed class MainForm : Form
             RefreshCategoryTree();
             RebuildGridRows();
             UpdateStatusBar();
+            _previewCanvas.SetDocument(_doc, _companionColors);
         }
+    }
+
+    private FlowLayoutPanel BuildPreviewToolbar(out CheckBox useCompanionColorsCheck)
+    {
+        var bar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 34,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(6, 4, 6, 2)
+        };
+
+        var dpiLabel = new Label { Text = "DPI:", AutoSize = true, Margin = new Padding(2, 5, 2, 0) };
+        var dpiCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 112,
+            Margin = new Padding(0, 1, 8, 0)
+        };
+        dpiCombo.Items.AddRange(["100% (96)", "125% (120)", "150% (144)", "200% (192)"]);
+        dpiCombo.SelectedIndex = 0;
+        dpiCombo.SelectedIndexChanged += (_, _) =>
+        {
+            int[] dpis = [96, 120, 144, 192];
+            if (dpiCombo.SelectedIndex >= 0 && dpiCombo.SelectedIndex < dpis.Length)
+                _previewCanvas.PreviewDpi = dpis[dpiCombo.SelectedIndex];
+        };
+
+        var sideBarCheck = new CheckBox { Text = "サイドバー", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        sideBarCheck.CheckedChanged += (_, _) => _previewCanvas.ShowSideBar = sideBarCheck.Checked;
+
+        var notifyCheck = new CheckBox { Text = "通知バー", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        notifyCheck.CheckedChanged += (_, _) => _previewCanvas.ShowNotificationBar = notifyCheck.Checked;
+
+        var boxModelCheck = new CheckBox { Text = "余白ガイド", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        boxModelCheck.CheckedChanged += (_, _) => _previewCanvas.ShowBoxModel = boxModelCheck.Checked;
+
+        useCompanionColorsCheck = new CheckBox { Text = "TVTest.ini配色", Checked = true, AutoSize = true, Margin = new Padding(2, 4, 6, 0) };
+        var colorCheckRef = useCompanionColorsCheck;
+        colorCheckRef.CheckedChanged += (_, _) => ApplyPreviewColors();
+
+        var clearSelBtn = new Button { Text = "選択解除", AutoSize = true, Height = 24, Margin = new Padding(4, 0, 0, 0) };
+        clearSelBtn.Click += (_, _) =>
+        {
+            _selectedDesignElement = null;
+            _previewCanvas.SelectElementById(null);
+            RebuildGridRows();
+        };
+
+        bar.Controls.AddRange([dpiLabel, dpiCombo, sideBarCheck, notifyCheck, boxModelCheck, useCompanionColorsCheck, clearSelBtn]);
+        return bar;
+    }
+
+    private void OnPreviewElementSelected(object? sender, DesignElement? element)
+    {
+        _selectedDesignElement = element;
+        if (element is not null)
+        {
+            _selectedCategory = element.Category;
+            SelectCategoryNodeQuietly(element.Category);
+        }
+        RebuildGridRows();
+    }
+
+    private void SelectCategoryNodeQuietly(string category)
+    {
+        _suppressEvents = true;
+        foreach (TreeNode node in _categoryTree.Nodes)
+        {
+            if (node.Tag is string tag && string.Equals(tag, category, StringComparison.OrdinalIgnoreCase))
+            {
+                _categoryTree.SelectedNode = node;
+                break;
+            }
+        }
+        _suppressEvents = false;
+    }
+
+    private void ApplyPreviewColors()
+    {
+        var scheme = _useCompanionColorsCheck.Checked
+            ? _companionColors
+            : TVTestColorScheme.CreateDefault();
+        _previewCanvas.SetColorScheme(scheme);
+    }
+
+    private void SetPreviewVisible(bool visible)
+    {
+        _designerSplit.Panel1Collapsed = !visible;
+        _previewToggleButton.Checked = visible;
+        _previewMenuItem.Checked = visible;
     }
 
     private DataGridView BuildEditorGrid()
@@ -209,7 +343,6 @@ public sealed class MainForm : Form
         };
         grid.RowTemplate.Height = 28;
 
-        // Enable DoubleBuffered via reflection for smooth 60fps scrolling
         typeof(DataGridView)
             .GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
             ?.SetValue(grid, true);
@@ -219,7 +352,7 @@ public sealed class MainForm : Form
             Name = "Enabled",
             HeaderText = "有効",
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
-            Width = 46,
+            Width = 44,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
         grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -227,7 +360,7 @@ public sealed class MainForm : Form
             Name = "Category",
             HeaderText = "カテゴリ",
             ReadOnly = true,
-            FillWeight = 18,
+            FillWeight = 16,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
         grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -235,7 +368,7 @@ public sealed class MainForm : Form
             Name = "Key",
             HeaderText = "キー",
             ReadOnly = true,
-            FillWeight = 34,
+            FillWeight = 36,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
         grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -249,15 +382,15 @@ public sealed class MainForm : Form
         {
             Name = "Unit",
             HeaderText = "単位",
-            FillWeight = 14,
+            FillWeight = 16,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
         grid.Columns.Add(new DataGridViewTextBoxColumn
         {
             Name = "Default",
-            HeaderText = "デフォルト",
+            HeaderText = "既定",
             ReadOnly = true,
-            FillWeight = 12,
+            FillWeight = 10,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
         grid.Columns.Add(new DataGridViewButtonColumn
@@ -267,7 +400,7 @@ public sealed class MainForm : Form
             Text = "戻す",
             UseColumnTextForButtonValue = true,
             AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
-            Width = 54,
+            Width = 50,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
 
@@ -322,6 +455,13 @@ public sealed class MainForm : Form
         ]);
 
         var viewMenu = new ToolStripMenuItem("表示・設定(&V)");
+        _previewMenuItem = new ToolStripMenuItem("ライブプレビューを表示(&L)")
+        {
+            Checked = true,
+            CheckOnClick = true
+        };
+        _previewMenuItem.CheckedChanged += (_, _) => SetPreviewVisible(_previewMenuItem.Checked);
+
         var themeMenu = new ToolStripMenuItem("配色テーマ(&T)");
         _themeSystemItem = new ToolStripMenuItem("OS設定に追従", null, (_, _) => SetThemeMode("System"));
         _themeDarkItem = new ToolStripMenuItem("ダークモード", null, (_, _) => SetThemeMode("Dark"));
@@ -342,13 +482,13 @@ public sealed class MainForm : Form
 
         var openFolderInExplorerItem = new ToolStripMenuItem("現在のファイルのフォルダを開く(&E)", null, (_, _) => OpenCurrentInExplorer());
 
-        viewMenu.DropDownItems.AddRange([themeMenu, _backupMenuItem, new ToolStripSeparator(), openFolderInExplorerItem]);
+        viewMenu.DropDownItems.AddRange([_previewMenuItem, themeMenu, _backupMenuItem, new ToolStripSeparator(), openFolderInExplorerItem]);
 
         menu.Items.AddRange([fileMenu, profileMenu, viewMenu]);
         return menu;
     }
 
-    private ToolStrip BuildToolStrip(out ToolStripComboBox profileCombo)
+    private ToolStrip BuildToolStrip(out ToolStripComboBox profileCombo, out ToolStripButton previewToggle)
     {
         var ts = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
 
@@ -381,6 +521,16 @@ public sealed class MainForm : Form
         ts.Items.Add(new ToolStripButton("変更差分", null, (_, _) => ShowUnsavedDiff()));
         ts.Items.Add(new ToolStripSeparator());
         ts.Items.Add(new ToolStripButton("2ファイル比較・同期", null, (_, _) => OpenDiffSyncDialog()));
+        ts.Items.Add(new ToolStripSeparator());
+
+        previewToggle = new ToolStripButton("ライブプレビュー")
+        {
+            Checked = true,
+            CheckOnClick = true
+        };
+        var toggleRef = previewToggle;
+        toggleRef.CheckedChanged += (_, _) => SetPreviewVisible(toggleRef.Checked);
+        ts.Items.Add(previewToggle);
 
         return ts;
     }
@@ -509,7 +659,12 @@ public sealed class MainForm : Form
 
         var fields = new List<StyleFieldDefinition>();
 
-        if (_selectedCategory == CustomCategoryTag)
+        if (_selectedDesignElement is not null && !hasQuery)
+        {
+            var keySet = new HashSet<string>(_selectedDesignElement.RelatedKeys, StringComparer.OrdinalIgnoreCase);
+            fields.AddRange(StyleSchema.Definitions.Where(d => keySet.Contains(d.Key)));
+        }
+        else if (_selectedCategory == CustomCategoryTag)
         {
             foreach (var u in GetUnknownEntries())
             {
@@ -562,17 +717,19 @@ public sealed class MainForm : Form
 
         _visibleFields = fields;
 
-        var headerTitle = hasQuery
-            ? $"検索結果: \"{query}\" ({fields.Count} 件)"
-            : _selectedCategory switch
-            {
-                AllCategoryTag => $"すべての項目 ({fields.Count} 件)",
-                CustomCategoryTag => $"カスタム / 未定義 ({fields.Count} 件)",
-                _ => $"{_selectedCategory} ({fields.Count} 件)"
-            };
+        var headerTitle = _selectedDesignElement is not null && !hasQuery
+            ? $"選択パーツ: {_selectedDesignElement.DisplayName} ({fields.Count} 件)"
+            : hasQuery
+                ? $"検索結果: \"{query}\" ({fields.Count} 件)"
+                : _selectedCategory switch
+                {
+                    AllCategoryTag => $"すべての項目 ({fields.Count} 件)",
+                    CustomCategoryTag => $"カスタム / 未定義 ({fields.Count} 件)",
+                    _ => $"{_selectedCategory} ({fields.Count} 件)"
+                };
         _categoryHeaderLabel.Text = headerTitle;
 
-        bool showCategoryCol = _selectedCategory == AllCategoryTag || hasQuery;
+        bool showCategoryCol = _selectedDesignElement is null && (_selectedCategory == AllCategoryTag || hasQuery);
 
         _suppressEvents = true;
         _grid.SuspendLayout();
@@ -759,7 +916,6 @@ public sealed class MainForm : Form
 
             _suppressEvents = true;
             row.Cells[ColKey].Style.Font = enabled ? _boldCellFont : _regularCellFont;
-            // Normalize formatted integer value if needed
             if (field.Kind == StyleValueKind.Dimension)
             {
                 var (v, _) = StyleSchema.ParseDimension(rawValue);
@@ -773,6 +929,7 @@ public sealed class MainForm : Form
 
             UpdateCategoryTreeCountsInPlace();
             UpdateStatusBar();
+            _previewCanvas.RefreshPreview();
         }
     }
 
@@ -798,18 +955,27 @@ public sealed class MainForm : Form
         _doc.SetEntry(field.Section, field.Key, enabled: false, value: field.DefaultRawValue);
         UpdateCategoryTreeCountsInPlace();
         UpdateStatusBar();
+        _previewCanvas.RefreshPreview();
     }
 
     private void OnGridSelectionChanged(object? sender, EventArgs e)
     {
         UpdateDescriptionForCurrentRow();
+        if (_suppressEvents)
+            return;
+
+        if (_grid.CurrentRow is not null && _grid.CurrentRow.Index >= 0 && _grid.CurrentRow.Index < _visibleFields.Count)
+        {
+            var field = _visibleFields[_grid.CurrentRow.Index];
+            _previewCanvas.HighlightByKey(field.Key);
+        }
     }
 
     private void UpdateDescriptionForCurrentRow()
     {
         if (_grid.CurrentRow is null || _grid.CurrentRow.Index < 0 || _grid.CurrentRow.Index >= _visibleFields.Count)
         {
-            _descriptionLabel.Text = "項目を選択すると詳細説明が表示されます。";
+            _descriptionLabel.Text = "プレビューのパーツをクリックするか、一覧から項目を選択してください。";
             return;
         }
 
@@ -857,12 +1023,15 @@ public sealed class MainForm : Form
         try
         {
             _doc = StyleIniDocument.Load(path);
+            _companionColors = TVTestColorScheme.LoadFromCompanionIni(path);
+            _selectedDesignElement = null;
             _config.LastOpenedPath = path;
             _config.Save();
             RefreshProfileCombo();
             RefreshCategoryTree();
             RebuildGridRows();
             UpdateStatusBar();
+            _previewCanvas.SetDocument(_doc, _useCompanionColorsCheck.Checked ? _companionColors : TVTestColorScheme.CreateDefault());
         }
         catch (Exception ex)
         {
@@ -910,10 +1079,13 @@ public sealed class MainForm : Form
             if (!ConfirmDiscardIfDirty())
                 return;
             _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText, iniPath);
+            _companionColors = TVTestColorScheme.LoadFromCompanionIni(iniPath);
+            _selectedDesignElement = null;
             RefreshProfileCombo();
             RefreshCategoryTree();
             RebuildGridRows();
             UpdateStatusBar();
+            _previewCanvas.SetDocument(_doc, _useCompanionColorsCheck.Checked ? _companionColors : TVTestColorScheme.CreateDefault());
         }
     }
 
@@ -923,10 +1095,13 @@ public sealed class MainForm : Form
             return;
 
         _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText);
+        _companionColors = TVTestColorScheme.CreateDefault();
+        _selectedDesignElement = null;
         RefreshProfileCombo();
         RefreshCategoryTree();
         RebuildGridRows();
         UpdateStatusBar();
+        _previewCanvas.SetDocument(_doc, _companionColors);
     }
 
     private bool SaveCurrentFile()
@@ -965,10 +1140,12 @@ public sealed class MainForm : Form
         try
         {
             _doc.Save(dlg.FileName, _config.CreateBackupOnSave);
+            _companionColors = TVTestColorScheme.LoadFromCompanionIni(dlg.FileName);
             _config.LastOpenedPath = dlg.FileName;
             _config.Save();
             RefreshProfileCombo();
             UpdateStatusBar();
+            ApplyPreviewColors();
             return true;
         }
         catch (Exception ex)

@@ -35,8 +35,8 @@ public sealed class BulkMarginsDialog : Form
         {
             Location = new Point(12, 24),
             Width = 84,
-            Minimum = -999,
-            Maximum = 999
+            Minimum = int.MinValue,
+            Maximum = int.MaxValue
         };
         var quickUnit = new ComboBox
         {
@@ -93,9 +93,9 @@ public sealed class BulkMarginsDialog : Form
             {
                 Location = new Point(114, y),
                 Width = 90,
-                Minimum = -999,
-                Maximum = 999,
-                Value = Math.Clamp(val, -999, 999),
+                Minimum = int.MinValue,
+                Maximum = int.MaxValue,
+                Value = val,
                 Enabled = def is not null
             };
             var unitCombo = new ComboBox

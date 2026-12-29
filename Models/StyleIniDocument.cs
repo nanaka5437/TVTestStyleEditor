@@ -15,6 +15,7 @@ public sealed class IniLine
 {
     public IniLineKind Kind { get; set; }
     public string RawText { get; set; } = string.Empty;
+    public string? Terminator { get; set; }
     public string Section { get; set; } = string.Empty;
     public string Key { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -40,6 +41,7 @@ public sealed partial class StyleIniDocument
     // TVTest's CIniFile::Open supports UTF-16 LE BOM (and CP_ACP), not UTF-8 BOM
     public Encoding Encoding { get; private set; } = Encoding.Unicode;
     public string LineEnding { get; private set; } = "\r\n";
+    private bool _endsWithNewline = true;
     public List<IniLine> Lines { get; } = [];
     public string OriginalContent { get; private set; } = string.Empty;
 
@@ -75,18 +77,22 @@ public sealed partial class StyleIniDocument
             LineEnding = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"
         };
 
-        var normalized = text.Replace("\r\n", "\n");
-        var rawLines = normalized.Split('\n');
-        // Keep trailing empty line behavior consistent
-        if (rawLines.Length > 0 && rawLines[^1] == string.Empty && normalized.EndsWith('\n'))
-        {
-            rawLines = rawLines[..^1];
-        }
+        doc._endsWithNewline = text.EndsWith('\n');
+        var rawLines = Regex.Matches(text, @"([^\n]*)(\n|$)");
 
         string currentSection = string.Empty;
 
-        foreach (var raw in rawLines)
+        foreach (Match match in rawLines)
         {
+            if (match.Length == 0)
+                continue;
+            var raw = match.Groups[1].Value;
+            var terminator = match.Groups[2].Value;
+            if (terminator.Length != 0 && raw.EndsWith('\r'))
+            {
+                raw = raw[..^1];
+                terminator = "\r\n";
+            }
             var trimmed = raw.Trim();
             if (trimmed.Length == 0)
             {
@@ -94,6 +100,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Blank,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection
                 });
                 continue;
@@ -107,6 +114,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Section,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection
                 });
                 continue;
@@ -119,6 +127,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Comment,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection
                 });
                 continue;
@@ -133,6 +142,7 @@ public sealed partial class StyleIniDocument
                 {
                     Kind = IniLineKind.Entry,
                     RawText = raw,
+                    Terminator = terminator,
                     Section = currentSection,
                     Key = entryMatch.Groups[1].Value.Trim(),
                     Value = entryMatch.Groups[2].Value,
@@ -145,6 +155,7 @@ public sealed partial class StyleIniDocument
             {
                 Kind = IniLineKind.Comment,
                 RawText = raw,
+                Terminator = terminator,
                 Section = currentSection
             });
         }
@@ -381,10 +392,12 @@ public sealed partial class StyleIniDocument
     public string ToText()
     {
         var sb = new StringBuilder();
-        foreach (var line in Lines)
+        for (int i = 0; i < Lines.Count; i++)
         {
-            sb.Append(line.Format());
-            sb.Append(LineEnding);
+            var line = Lines[i];
+            sb.Append(line.RawText);
+            if (i < Lines.Count - 1 || _endsWithNewline)
+                sb.Append(string.IsNullOrEmpty(line.Terminator) ? LineEnding : line.Terminator);
         }
         return sb.ToString();
     }

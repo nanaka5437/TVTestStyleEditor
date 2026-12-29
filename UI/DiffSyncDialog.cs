@@ -127,6 +127,9 @@ public sealed class DiffSyncDialog : Form
             Text = "2つのファイルを選択して「比較実行」を押してください。"
         };
 
+        _leftCombo.TextChanged += (_, _) => InvalidateComparison();
+        _rightCombo.TextChanged += (_, _) => InvalidateComparison();
+
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
@@ -180,8 +183,18 @@ public sealed class DiffSyncDialog : Form
         }
     }
 
+    private void InvalidateComparison()
+    {
+        _leftDoc = null;
+        _rightDoc = null;
+        _rows.Clear();
+        _grid.Rows.Clear();
+        _summaryLabel.Text = "2つのファイルを選択して「比較実行」を押してください。";
+    }
+
     private void CompareFiles()
     {
+        InvalidateComparison();
         var leftPath = _leftCombo.Text.Trim();
         var rightPath = _rightCombo.Text.Trim();
 
@@ -193,8 +206,10 @@ public sealed class DiffSyncDialog : Form
 
         try
         {
-            _leftDoc = StyleIniDocument.Load(leftPath);
-            _rightDoc = StyleIniDocument.Load(rightPath);
+            var leftDoc = StyleIniDocument.Load(leftPath);
+            var rightDoc = StyleIniDocument.Load(rightPath);
+            _leftDoc = leftDoc;
+            _rightDoc = rightDoc;
         }
         catch (Exception ex)
         {

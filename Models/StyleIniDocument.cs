@@ -179,6 +179,7 @@ public sealed partial class StyleIniDocument
     {
         var activeMatches = new List<IniLine>();
         IniLine? firstCommented = null;
+        IniLine? firstMatch = null;
 
         foreach (var line in Lines)
         {
@@ -186,6 +187,7 @@ public sealed partial class StyleIniDocument
                 string.Equals(line.Section, section, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(line.Key, key, StringComparison.OrdinalIgnoreCase))
             {
+                firstMatch ??= line;
                 if (!line.IsCommented)
                     activeMatches.Add(line);
                 else
@@ -203,8 +205,9 @@ public sealed partial class StyleIniDocument
                     m.IsCommented = true;
                     m.RawText = m.Format();
                 }
-                activeMatches[0].Value = value;
-                activeMatches[0].RawText = activeMatches[0].Format();
+                // GetEntry returns the first commented match when none are active.
+                firstMatch!.Value = value;
+                firstMatch.RawText = firstMatch.Format();
                 return;
             }
 

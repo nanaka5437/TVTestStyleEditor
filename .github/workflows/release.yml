@@ -1,0 +1,47 @@
+name: Release Single-File EXE
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish self-contained single-file EXE (win-x64)
+        run: dotnet publish TVTestStyleEditor.csproj -c Release -o publish
+
+      - name: Create ZIP archive
+        shell: pwsh
+        run: Compress-Archive -Path publish/TVTestStyleEditor.exe, README.md, LICENSE -DestinationPath TVTestStyleEditor-win-x64.zip -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVTestStyleEditor-win-x64
+          path: |
+            publish/TVTestStyleEditor.exe
+            TVTestStyleEditor-win-x64.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            publish/TVTestStyleEditor.exe
+            TVTestStyleEditor-win-x64.zip

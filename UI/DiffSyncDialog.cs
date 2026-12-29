@@ -208,8 +208,8 @@ public sealed class DiffSyncDialog : Form
 
         try
         {
-            var leftDoc = StyleIniDocument.Load(leftPath);
-            var rightDoc = StyleIniDocument.Load(rightPath);
+            var leftDoc = StyleIniDocument.Load(Path.GetFullPath(leftPath));
+            var rightDoc = StyleIniDocument.Load(Path.GetFullPath(rightPath));
             _leftDoc = leftDoc;
             _rightDoc = rightDoc;
         }

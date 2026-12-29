@@ -1305,6 +1305,7 @@ public sealed class MainForm : Form
 
         try
         {
+            path = Path.GetFullPath(path);
             _doc = StyleIniDocument.Load(path);
             _undoManager.Clear();
             _companionColors = TVTestColorScheme.LoadFromCompanionIni(path);

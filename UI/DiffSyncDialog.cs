@@ -5,6 +5,7 @@ namespace TVTestStyleEditor.UI;
 public sealed class DiffSyncDialog : Form
 {
     private readonly AppConfig _config;
+    private readonly string? _protectedPath;
     private readonly ComboBox _leftCombo;
     private readonly ComboBox _rightCombo;
     private readonly CheckBox _onlyDiffCheck;
@@ -28,9 +29,10 @@ public sealed class DiffSyncDialog : Form
 
     private List<DiffRow> _rows = [];
 
-    public DiffSyncDialog(AppConfig config, string? initialLeftPath = null)
+    public DiffSyncDialog(AppConfig config, string? initialLeftPath = null, string? protectedPath = null)
     {
         _config = config;
+        _protectedPath = protectedPath is null ? null : Path.GetFullPath(protectedPath);
 
         Text = "2つの TVTest.style.ini を比較・同期";
         Size = new Size(1020, 620);
@@ -325,6 +327,12 @@ public sealed class DiffSyncDialog : Form
         _grid.EndEdit();
         var targetDoc = leftToRight ? _rightDoc : _leftDoc;
         var targetPath = targetDoc.FilePath!;
+
+        if (string.Equals(Path.GetFullPath(targetPath), _protectedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "保存されていない変更があるため、現在のファイルには同期できません。エディターで保存してから再試行してください。", "同期の中断", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         var selectedItems = new List<DiffRow>();
         foreach (DataGridViewRow gridRow in _grid.Rows)

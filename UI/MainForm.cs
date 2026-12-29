@@ -1560,7 +1560,7 @@ public sealed class MainForm : Form
         {
             var res = MessageBox.Show(
                 this,
-                "現在のファイルに未保存の変更があります。比較前に保存しますか？",
+                "現在のファイルに未保存の変更があります。比較前に保存しますか？\n\n「いいえ」を選ぶと、比較は保存済みの内容で行われ、現在のファイルへの同期はできません。",
                 "確認",
                 MessageBoxButtons.YesNoCancel,
                 MessageBoxIcon.Question);
@@ -1570,7 +1570,8 @@ public sealed class MainForm : Form
                 return;
         }
 
-        using var dlg = new DiffSyncDialog(_config, _doc.FilePath);
+        var protectedPath = _doc.IsDirty ? _doc.FilePath : null;
+        using var dlg = new DiffSyncDialog(_config, _doc.FilePath, protectedPath);
         dlg.ShowDialog(this);
 
         if (!string.IsNullOrEmpty(_doc.FilePath) && dlg.ModifiedFilePaths.Contains(_doc.FilePath))

@@ -1,0 +1,44 @@
+using TVTestStyleEditor.Models;
+using TVTestStyleEditor.UI;
+
+namespace TVTestStyleEditor;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
+        var config = AppConfig.Load();
+#pragma warning disable WFO5001
+        Application.SetColorMode(config.ThemeMode switch
+        {
+            "Dark" => SystemColorMode.Dark,
+            "Light" => SystemColorMode.Classic,
+            _ => SystemColorMode.System
+        });
+#pragma warning restore WFO5001
+
+        string? initialFile = args.Length > 0 ? ResolveStyleIniPath(args[0]) : null;
+        Application.Run(new MainForm(config, initialFile));
+    }
+
+    internal static string? ResolveStyleIniPath(string inputPath)
+    {
+        if (File.Exists(inputPath))
+            return inputPath;
+
+        if (Directory.Exists(inputPath))
+        {
+            var candidate = Path.Combine(inputPath, "TVTest.style.ini");
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        return null;
+    }
+}

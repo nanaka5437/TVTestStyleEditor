@@ -1,0 +1,1099 @@
+using System.Reflection;
+using TVTestStyleEditor.Models;
+
+namespace TVTestStyleEditor.UI;
+
+public sealed class MainForm : Form
+{
+    private const string AllCategoryTag = "__ALL__";
+    private const string CustomCategoryTag = "__CUSTOM__";
+
+    private const int ColEnabled = 0;
+    private const int ColCategory = 1;
+    private const int ColKey = 2;
+    private const int ColValue = 3;
+    private const int ColUnit = 4;
+    private const int ColDefault = 5;
+    private const int ColReset = 6;
+
+    private readonly AppConfig _config;
+    private StyleIniDocument _doc;
+    private bool _suppressEvents;
+
+    private readonly ToolStripComboBox _profileCombo;
+    private readonly TextBox _searchBox;
+    private readonly CheckBox _onlyEnabledCheck;
+    private readonly TreeView _categoryTree;
+    private readonly DataGridView _grid;
+    private readonly Label _categoryHeaderLabel;
+    private readonly Label _descriptionLabel;
+    private readonly ToolStripStatusLabel _statusFileLabel;
+    private readonly ToolStripStatusLabel _statusCountLabel;
+    private readonly ToolStripStatusLabel _statusEncodingLabel;
+
+    private readonly Font _boldCellFont;
+    private readonly Font _regularCellFont;
+
+    private ToolStripMenuItem _themeSystemItem = null!;
+    private ToolStripMenuItem _themeDarkItem = null!;
+    private ToolStripMenuItem _themeLightItem = null!;
+    private ToolStripMenuItem _backupMenuItem = null!;
+
+    private string _selectedCategory = "メインウィンドウ";
+    private List<StyleFieldDefinition> _visibleFields = [];
+
+    public MainForm(AppConfig config, string? initialFile)
+    {
+        _config = config;
+        _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText);
+
+        Text = "TVTest Style Editor";
+        Size = new Size(1160, 740);
+        MinimumSize = new Size(860, 540);
+        StartPosition = FormStartPosition.CenterScreen;
+        AllowDrop = true;
+        KeyPreview = true;
+
+        _regularCellFont = new Font(Font, FontStyle.Regular);
+        _boldCellFont = new Font(Font, FontStyle.Bold);
+
+        var menuStrip = BuildMenuStrip();
+        var toolStrip = BuildToolStrip(out _profileCombo);
+
+        // Search & filter bar
+        var filterPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 36,
+            Padding = new Padding(8, 5, 8, 5)
+        };
+
+        var searchLabel = new Label
+        {
+            Text = "検索:",
+            AutoSize = true,
+            Location = new Point(8, 9)
+        };
+
+        _searchBox = new TextBox
+        {
+            Location = new Point(48, 6),
+            Width = 300,
+            PlaceholderText = "キー名・説明・カテゴリで絞り込み..."
+        };
+        _searchBox.TextChanged += (_, _) => RebuildGridRows();
+
+        _onlyEnabledCheck = new CheckBox
+        {
+            Text = "有効（上書き中）のみ表示",
+            AutoSize = true,
+            Location = new Point(362, 8)
+        };
+        _onlyEnabledCheck.CheckedChanged += (_, _) => RebuildGridRows();
+
+        filterPanel.Controls.AddRange([searchLabel, _searchBox, _onlyEnabledCheck]);
+
+        // Main SplitContainer
+        var split = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            FixedPanel = FixedPanel.Panel1,
+            SplitterDistance = 240,
+            Panel1MinSize = 180
+        };
+
+        _categoryTree = new TreeView
+        {
+            Dock = DockStyle.Fill,
+            HideSelection = false,
+            FullRowSelect = true,
+            ShowLines = false,
+            ShowPlusMinus = false,
+            ItemHeight = 24
+        };
+        _categoryTree.AfterSelect += (_, e) =>
+        {
+            if (_suppressEvents || e.Node?.Tag is not string tag)
+                return;
+            _selectedCategory = tag;
+            RebuildGridRows();
+        };
+        split.Panel1.Controls.Add(_categoryTree);
+
+        var rightContainer = new Panel { Dock = DockStyle.Fill };
+        _categoryHeaderLabel = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 30,
+            Padding = new Padding(10, 6, 10, 0),
+            Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold)
+        };
+
+        _grid = BuildEditorGrid();
+
+        var descPanel = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 54,
+            Padding = new Padding(10, 6, 10, 6),
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        _descriptionLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            AutoEllipsis = true,
+            Text = "項目を選択すると詳細説明が表示されます。チェックを入れると ; を外してデフォルト値を上書きします。"
+        };
+        descPanel.Controls.Add(_descriptionLabel);
+
+        rightContainer.Controls.Add(_grid);
+        rightContainer.Controls.Add(_categoryHeaderLabel);
+        rightContainer.Controls.Add(descPanel);
+        split.Panel2.Controls.Add(rightContainer);
+
+        // StatusStrip
+        var statusStrip = new StatusStrip();
+        _statusFileLabel = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+        _statusCountLabel = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Left };
+        _statusEncodingLabel = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Left };
+        statusStrip.Items.AddRange([_statusFileLabel, _statusCountLabel, _statusEncodingLabel]);
+
+        Controls.Add(split);
+        Controls.Add(filterPanel);
+        Controls.Add(toolStrip);
+        Controls.Add(menuStrip);
+        Controls.Add(statusStrip);
+        MainMenuStrip = menuStrip;
+
+        DragEnter += (_, e) =>
+        {
+            if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+                e.Effect = DragDropEffects.Copy;
+        };
+        DragDrop += OnDragDropFile;
+        FormClosing += OnFormClosingCheck;
+
+        RefreshProfileCombo();
+
+        var toOpen = initialFile
+            ?? (!string.IsNullOrEmpty(_config.LastOpenedPath) && File.Exists(_config.LastOpenedPath)
+                ? _config.LastOpenedPath
+                : _config.Profiles.FirstOrDefault(p => File.Exists(p.FilePath))?.FilePath);
+
+        if (!string.IsNullOrEmpty(toOpen) && File.Exists(toOpen))
+        {
+            OpenFile(toOpen, promptIfDirty: false);
+        }
+        else
+        {
+            RefreshCategoryTree();
+            RebuildGridRows();
+            UpdateStatusBar();
+        }
+    }
+
+    private DataGridView BuildEditorGrid()
+    {
+        var grid = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            RowHeadersVisible = false,
+            MultiSelect = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+            EditMode = DataGridViewEditMode.EditOnEnter,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            ShowCellToolTips = true
+        };
+        grid.RowTemplate.Height = 28;
+
+        // Enable DoubleBuffered via reflection for smooth 60fps scrolling
+        typeof(DataGridView)
+            .GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.SetValue(grid, true);
+
+        grid.Columns.Add(new DataGridViewCheckBoxColumn
+        {
+            Name = "Enabled",
+            HeaderText = "有効",
+            AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+            Width = 46,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Category",
+            HeaderText = "カテゴリ",
+            ReadOnly = true,
+            FillWeight = 18,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Key",
+            HeaderText = "キー",
+            ReadOnly = true,
+            FillWeight = 34,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Value",
+            HeaderText = "値",
+            FillWeight = 20,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Unit",
+            HeaderText = "単位",
+            FillWeight = 14,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Default",
+            HeaderText = "デフォルト",
+            ReadOnly = true,
+            FillWeight = 12,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+        grid.Columns.Add(new DataGridViewButtonColumn
+        {
+            Name = "Reset",
+            HeaderText = "",
+            Text = "戻す",
+            UseColumnTextForButtonValue = true,
+            AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+            Width = 54,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        });
+
+        grid.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (grid.IsCurrentCellDirty &&
+                grid.CurrentCell is DataGridViewCheckBoxCell or DataGridViewComboBoxCell)
+            {
+                grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+            }
+        };
+
+        grid.CellValueChanged += OnGridCellValueChanged;
+        grid.CellContentClick += OnGridCellContentClick;
+        grid.SelectionChanged += OnGridSelectionChanged;
+        grid.DataError += (_, e) => { e.ThrowException = false; };
+
+        return grid;
+    }
+
+    private MenuStrip BuildMenuStrip()
+    {
+        var menu = new MenuStrip();
+
+        var fileMenu = new ToolStripMenuItem("ファイル(&F)");
+        var openItem = new ToolStripMenuItem("開く(&O)...", null, (_, _) => OpenFileWithDialog()) { ShortcutKeys = Keys.Control | Keys.O };
+        var openFolderItem = new ToolStripMenuItem("TVTest フォルダから開く(&D)...", null, (_, _) => OpenFromFolderDialog());
+        var newFromTemplateItem = new ToolStripMenuItem("テンプレートから新規作成(&N)", null, (_, _) => NewFromTemplate());
+        var saveItem = new ToolStripMenuItem("上書き保存(&S)", null, (_, _) => SaveCurrentFile()) { ShortcutKeys = Keys.Control | Keys.S };
+        var saveAsItem = new ToolStripMenuItem("名前を付けて保存(&A)...", null, (_, _) => SaveFileAs());
+        var reloadItem = new ToolStripMenuItem("再読み込み(&R)", null, (_, _) => ReloadCurrentFile()) { ShortcutKeys = Keys.F5 };
+        var previewDiffItem = new ToolStripMenuItem("未保存の変更差分を確認(&P)...", null, (_, _) => ShowUnsavedDiff());
+        var exitItem = new ToolStripMenuItem("終了(&X)", null, (_, _) => Close());
+
+        fileMenu.DropDownItems.AddRange([
+            openItem, openFolderItem, newFromTemplateItem,
+            new ToolStripSeparator(),
+            saveItem, saveAsItem, reloadItem, previewDiffItem,
+            new ToolStripSeparator(),
+            exitItem
+        ]);
+
+        var profileMenu = new ToolStripMenuItem("プロファイル(&P)");
+        var registerCurrentItem = new ToolStripMenuItem("現在のファイルをプロファイル登録(&A)", null, (_, _) => RegisterCurrentFileAsProfile());
+        var manageProfilesItem = new ToolStripMenuItem("プロファイル管理(&M)...", null, (_, _) => OpenProfileManager());
+        var diffSyncItem = new ToolStripMenuItem("2つのファイルを比較・同期(&C)...", null, (_, _) => OpenDiffSyncDialog());
+
+        profileMenu.DropDownItems.AddRange([
+            registerCurrentItem, manageProfilesItem,
+            new ToolStripSeparator(),
+            diffSyncItem
+        ]);
+
+        var viewMenu = new ToolStripMenuItem("表示・設定(&V)");
+        var themeMenu = new ToolStripMenuItem("配色テーマ(&T)");
+        _themeSystemItem = new ToolStripMenuItem("OS設定に追従", null, (_, _) => SetThemeMode("System"));
+        _themeDarkItem = new ToolStripMenuItem("ダークモード", null, (_, _) => SetThemeMode("Dark"));
+        _themeLightItem = new ToolStripMenuItem("ライトモード", null, (_, _) => SetThemeMode("Light"));
+        themeMenu.DropDownItems.AddRange([_themeSystemItem, _themeDarkItem, _themeLightItem]);
+        UpdateThemeMenuChecks();
+
+        _backupMenuItem = new ToolStripMenuItem("保存時に .bak バックアップを作成(&B)")
+        {
+            Checked = _config.CreateBackupOnSave,
+            CheckOnClick = true
+        };
+        _backupMenuItem.CheckedChanged += (_, _) =>
+        {
+            _config.CreateBackupOnSave = _backupMenuItem.Checked;
+            _config.Save();
+        };
+
+        var openFolderInExplorerItem = new ToolStripMenuItem("現在のファイルのフォルダを開く(&E)", null, (_, _) => OpenCurrentInExplorer());
+
+        viewMenu.DropDownItems.AddRange([themeMenu, _backupMenuItem, new ToolStripSeparator(), openFolderInExplorerItem]);
+
+        menu.Items.AddRange([fileMenu, profileMenu, viewMenu]);
+        return menu;
+    }
+
+    private ToolStrip BuildToolStrip(out ToolStripComboBox profileCombo)
+    {
+        var ts = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
+
+        ts.Items.Add(new ToolStripLabel("プロファイル:"));
+
+        profileCombo = new ToolStripComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            AutoSize = false,
+            Width = 220
+        };
+        profileCombo.SelectedIndexChanged += (_, _) =>
+        {
+            if (_suppressEvents)
+                return;
+            if (_profileCombo.SelectedItem is ProfileEntry entry)
+            {
+                if (File.Exists(entry.FilePath))
+                    OpenFile(entry.FilePath, promptIfDirty: true);
+                else
+                    MessageBox.Show(this, $"ファイルが見つかりません:\n{entry.FilePath}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        ts.Items.Add(profileCombo);
+
+        ts.Items.Add(new ToolStripButton("登録/管理", null, (_, _) => OpenProfileManager()));
+        ts.Items.Add(new ToolStripSeparator());
+        ts.Items.Add(new ToolStripButton("開く", null, (_, _) => OpenFileWithDialog()));
+        ts.Items.Add(new ToolStripButton("保存", null, (_, _) => SaveCurrentFile()));
+        ts.Items.Add(new ToolStripButton("変更差分", null, (_, _) => ShowUnsavedDiff()));
+        ts.Items.Add(new ToolStripSeparator());
+        ts.Items.Add(new ToolStripButton("2ファイル比較・同期", null, (_, _) => OpenDiffSyncDialog()));
+
+        return ts;
+    }
+
+    private void RefreshProfileCombo()
+    {
+        _suppressEvents = true;
+        _profileCombo.Items.Clear();
+        foreach (var p in _config.Profiles)
+            _profileCombo.Items.Add(p);
+
+        if (!string.IsNullOrEmpty(_doc.FilePath))
+        {
+            var match = _config.Profiles.FirstOrDefault(p =>
+                string.Equals(p.FilePath, _doc.FilePath, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+                _profileCombo.SelectedItem = match;
+        }
+        _suppressEvents = false;
+    }
+
+    private void RefreshCategoryTree()
+    {
+        _suppressEvents = true;
+        _categoryTree.BeginUpdate();
+        _categoryTree.Nodes.Clear();
+
+        var customEntries = GetUnknownEntries();
+        int totalActive = _doc.CountActiveEntries();
+
+        var allNode = new TreeNode($"すべて ({totalActive})") { Tag = AllCategoryTag };
+        _categoryTree.Nodes.Add(allNode);
+
+        var categories = StyleSchema.Definitions
+            .Select(d => d.Category)
+            .Distinct()
+            .ToList();
+
+        TreeNode? nodeToSelect = null;
+
+        foreach (var cat in categories)
+        {
+            int activeInCat = StyleSchema.Definitions
+                .Where(d => d.Category == cat)
+                .Count(d => _doc.GetEntry(d.Section, d.Key).IsEnabled);
+
+            var label = activeInCat > 0 ? $"{cat} ({activeInCat})" : cat;
+            var node = new TreeNode(label) { Tag = cat };
+            if (activeInCat > 0)
+                node.NodeFont = _boldCellFont;
+            _categoryTree.Nodes.Add(node);
+
+            if (cat == _selectedCategory)
+                nodeToSelect = node;
+        }
+
+        if (customEntries.Count > 0)
+        {
+            int activeCustom = customEntries.Count(e => e.IsEnabled);
+            var label = activeCustom > 0 ? $"カスタム / 未定義 ({activeCustom})" : "カスタム / 未定義";
+            var customNode = new TreeNode(label) { Tag = CustomCategoryTag };
+            if (activeCustom > 0)
+                customNode.NodeFont = _boldCellFont;
+            _categoryTree.Nodes.Add(customNode);
+            if (_selectedCategory == CustomCategoryTag)
+                nodeToSelect = customNode;
+        }
+
+        if (_selectedCategory == AllCategoryTag)
+            nodeToSelect = allNode;
+
+        _categoryTree.SelectedNode = nodeToSelect ?? allNode;
+        _categoryTree.EndUpdate();
+        _suppressEvents = false;
+    }
+
+    private void UpdateCategoryTreeCountsInPlace()
+    {
+        int totalActive = _doc.CountActiveEntries();
+        var customEntries = GetUnknownEntries();
+
+        _categoryTree.BeginUpdate();
+        foreach (TreeNode node in _categoryTree.Nodes)
+        {
+            if (node.Tag is not string tag)
+                continue;
+
+            if (tag == AllCategoryTag)
+            {
+                node.Text = $"すべて ({totalActive})";
+            }
+            else if (tag == CustomCategoryTag)
+            {
+                int activeCustom = customEntries.Count(e => e.IsEnabled);
+                node.Text = activeCustom > 0 ? $"カスタム / 未定義 ({activeCustom})" : "カスタム / 未定義";
+                node.NodeFont = activeCustom > 0 ? _boldCellFont : _regularCellFont;
+            }
+            else
+            {
+                int activeInCat = StyleSchema.Definitions
+                    .Where(d => d.Category == tag)
+                    .Count(d => _doc.GetEntry(d.Section, d.Key).IsEnabled);
+                node.Text = activeInCat > 0 ? $"{tag} ({activeInCat})" : tag;
+                node.NodeFont = activeInCat > 0 ? _boldCellFont : _regularCellFont;
+            }
+        }
+        _categoryTree.EndUpdate();
+    }
+
+    private List<(string Section, string Key, bool IsEnabled, string Value)> GetUnknownEntries()
+    {
+        var result = new List<(string Section, string Key, bool IsEnabled, string Value)>();
+        foreach (var entry in _doc.EnumerateAllEntries())
+        {
+            if (StyleSchema.Find(entry.Section, entry.Key) is null)
+                result.Add(entry);
+        }
+        return result;
+    }
+
+    private void RebuildGridRows()
+    {
+        var query = _searchBox.Text.Trim();
+        bool onlyEnabled = _onlyEnabledCheck.Checked;
+        bool hasQuery = !string.IsNullOrEmpty(query);
+
+        var fields = new List<StyleFieldDefinition>();
+
+        if (_selectedCategory == CustomCategoryTag)
+        {
+            foreach (var u in GetUnknownEntries())
+            {
+                fields.Add(new StyleFieldDefinition
+                {
+                    Section = u.Section,
+                    Category = "カスタム / 未定義",
+                    Key = u.Key,
+                    Kind = StyleValueKind.String,
+                    DefaultRawValue = u.Value,
+                    Description = $"[{u.Section}] の未定義キー",
+                    IsUnknownCustom = true
+                });
+            }
+        }
+        else if (_selectedCategory == AllCategoryTag || hasQuery)
+        {
+            fields.AddRange(StyleSchema.Definitions);
+            foreach (var u in GetUnknownEntries())
+            {
+                fields.Add(new StyleFieldDefinition
+                {
+                    Section = u.Section,
+                    Category = "カスタム / 未定義",
+                    Key = u.Key,
+                    Kind = StyleValueKind.String,
+                    DefaultRawValue = u.Value,
+                    Description = $"[{u.Section}] の未定義キー",
+                    IsUnknownCustom = true
+                });
+            }
+        }
+        else
+        {
+            fields.AddRange(StyleSchema.Definitions.Where(d => d.Category == _selectedCategory));
+        }
+
+        if (hasQuery)
+        {
+            fields = fields.Where(f =>
+                f.Key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                f.Category.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                f.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        if (onlyEnabled)
+        {
+            fields = fields.Where(f => _doc.GetEntry(f.Section, f.Key).IsEnabled).ToList();
+        }
+
+        _visibleFields = fields;
+
+        var headerTitle = hasQuery
+            ? $"検索結果: \"{query}\" ({fields.Count} 件)"
+            : _selectedCategory switch
+            {
+                AllCategoryTag => $"すべての項目 ({fields.Count} 件)",
+                CustomCategoryTag => $"カスタム / 未定義 ({fields.Count} 件)",
+                _ => $"{_selectedCategory} ({fields.Count} 件)"
+            };
+        _categoryHeaderLabel.Text = headerTitle;
+
+        bool showCategoryCol = _selectedCategory == AllCategoryTag || hasQuery;
+
+        _suppressEvents = true;
+        _grid.SuspendLayout();
+        _grid.Rows.Clear();
+        _grid.Columns[ColCategory].Visible = showCategoryCol;
+
+        var unitDisplayList = StyleSchema.DimensionUnits.Select(StyleSchema.UnitToDisplay).ToArray();
+        var rowsToAdd = new DataGridViewRow[fields.Count];
+
+        for (int i = 0; i < fields.Count; i++)
+        {
+            var field = fields[i];
+            var state = _doc.GetEntry(field.Section, field.Key);
+            string currentRaw = state.IsPresent ? state.Value : field.DefaultRawValue;
+
+            var row = new DataGridViewRow();
+            row.CreateCells(_grid);
+            row.Cells[ColEnabled].Value = state.IsEnabled;
+            row.Cells[ColCategory].Value = field.Category;
+            row.Cells[ColKey].Value = field.Key;
+            row.Cells[ColKey].Style.Font = state.IsEnabled ? _boldCellFont : _regularCellFont;
+            row.Cells[ColDefault].Value = field.DefaultRawValue;
+
+            if (!string.IsNullOrEmpty(field.Description))
+                row.Cells[ColKey].ToolTipText = field.Description;
+
+            ConfigureValueAndUnitCells(row, field, currentRaw, unitDisplayList);
+            rowsToAdd[i] = row;
+        }
+
+        if (rowsToAdd.Length > 0)
+            _grid.Rows.AddRange(rowsToAdd);
+
+        _grid.ResumeLayout();
+        _suppressEvents = false;
+
+        UpdateDescriptionForCurrentRow();
+    }
+
+    private static void ConfigureValueAndUnitCells(
+        DataGridViewRow row,
+        StyleFieldDefinition field,
+        string currentRaw,
+        string[] unitDisplayList)
+    {
+        switch (field.Kind)
+        {
+            case StyleValueKind.Boolean:
+            {
+                var combo = new DataGridViewComboBoxCell
+                {
+                    DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton,
+                    FlatStyle = FlatStyle.Flat
+                };
+                combo.Items.Add("true");
+                combo.Items.Add("false");
+                combo.Value = currentRaw.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
+                row.Cells[ColValue] = combo;
+
+                row.Cells[ColUnit].Value = "";
+                row.Cells[ColUnit].ReadOnly = true;
+                break;
+            }
+
+            case StyleValueKind.Enum:
+            {
+                var combo = new DataGridViewComboBoxCell
+                {
+                    DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton,
+                    FlatStyle = FlatStyle.Flat
+                };
+                foreach (var opt in field.EnumOptions)
+                    combo.Items.Add(opt.DisplayName);
+
+                var match = field.EnumOptions.FirstOrDefault(o =>
+                    string.Equals(o.RawValue, currentRaw.Trim(), StringComparison.OrdinalIgnoreCase));
+                combo.Value = (match ?? field.EnumOptions[0]).DisplayName;
+                row.Cells[ColValue] = combo;
+
+                row.Cells[ColUnit].Value = "";
+                row.Cells[ColUnit].ReadOnly = true;
+                break;
+            }
+
+            case StyleValueKind.Dimension:
+            {
+                var (val, unit) = StyleSchema.ParseDimension(currentRaw);
+                row.Cells[ColValue].Value = val.ToString();
+
+                var unitCombo = new DataGridViewComboBoxCell
+                {
+                    DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton,
+                    FlatStyle = FlatStyle.Flat
+                };
+                unitCombo.Items.AddRange(unitDisplayList);
+                unitCombo.Value = StyleSchema.UnitToDisplay(unit);
+                row.Cells[ColUnit] = unitCombo;
+                break;
+            }
+
+            case StyleValueKind.Integer:
+            {
+                row.Cells[ColValue].Value = currentRaw.Trim();
+                row.Cells[ColUnit].Value = "";
+                row.Cells[ColUnit].ReadOnly = true;
+                break;
+            }
+
+            default:
+            {
+                bool isQuoted = field.DefaultRawValue.Trim().StartsWith('"') && field.DefaultRawValue.Trim().EndsWith('"');
+                row.Cells[ColValue].Value = isQuoted ? StyleSchema.Unquote(currentRaw) : currentRaw;
+                row.Cells[ColUnit].Value = "";
+                row.Cells[ColUnit].ReadOnly = true;
+                break;
+            }
+        }
+    }
+
+    private string ReadRawValueFromRow(DataGridViewRow row, StyleFieldDefinition field)
+    {
+        var valStr = row.Cells[ColValue].Value?.ToString() ?? string.Empty;
+
+        switch (field.Kind)
+        {
+            case StyleValueKind.Boolean:
+                return valStr.Equals("true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
+
+            case StyleValueKind.Enum:
+            {
+                var match = field.EnumOptions.FirstOrDefault(o => o.DisplayName == valStr);
+                return match?.RawValue ?? field.DefaultRawValue;
+            }
+
+            case StyleValueKind.Dimension:
+            {
+                var unitDisplay = row.Cells[ColUnit].Value?.ToString() ?? string.Empty;
+                var unit = StyleSchema.DimensionUnits.FirstOrDefault(u => StyleSchema.UnitToDisplay(u) == unitDisplay) ?? "";
+                if (!int.TryParse(valStr.Trim(), out int parsed))
+                    (parsed, _) = StyleSchema.ParseDimension(field.DefaultRawValue);
+                return StyleSchema.FormatDimension(parsed, unit);
+            }
+
+            case StyleValueKind.Integer:
+            {
+                if (!int.TryParse(valStr.Trim(), out int parsed))
+                    int.TryParse(field.DefaultRawValue.Trim(), out parsed);
+                return parsed.ToString();
+            }
+
+            default:
+            {
+                bool isQuoted = field.DefaultRawValue.Trim().StartsWith('"') && field.DefaultRawValue.Trim().EndsWith('"');
+                return isQuoted ? StyleSchema.Quote(valStr) : valStr;
+            }
+        }
+    }
+
+    private void OnGridCellValueChanged(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (_suppressEvents || e.RowIndex < 0 || e.RowIndex >= _visibleFields.Count)
+            return;
+
+        var field = _visibleFields[e.RowIndex];
+        var row = _grid.Rows[e.RowIndex];
+
+        bool enabled = row.Cells[ColEnabled].Value is true;
+
+        if (e.ColumnIndex is ColValue or ColUnit)
+        {
+            if (!enabled)
+            {
+                _suppressEvents = true;
+                row.Cells[ColEnabled].Value = true;
+                enabled = true;
+                _suppressEvents = false;
+            }
+        }
+
+        if (e.ColumnIndex is ColEnabled or ColValue or ColUnit)
+        {
+            var rawValue = ReadRawValueFromRow(row, field);
+            _doc.SetEntry(field.Section, field.Key, enabled, rawValue, field.Description);
+
+            _suppressEvents = true;
+            row.Cells[ColKey].Style.Font = enabled ? _boldCellFont : _regularCellFont;
+            // Normalize formatted integer value if needed
+            if (field.Kind == StyleValueKind.Dimension)
+            {
+                var (v, _) = StyleSchema.ParseDimension(rawValue);
+                row.Cells[ColValue].Value = v.ToString();
+            }
+            else if (field.Kind == StyleValueKind.Integer)
+            {
+                row.Cells[ColValue].Value = rawValue;
+            }
+            _suppressEvents = false;
+
+            UpdateCategoryTreeCountsInPlace();
+            UpdateStatusBar();
+        }
+    }
+
+    private void OnGridCellContentClick(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _visibleFields.Count)
+            return;
+
+        if (e.ColumnIndex != ColReset)
+            return;
+
+        var field = _visibleFields[e.RowIndex];
+        var row = _grid.Rows[e.RowIndex];
+
+        _suppressEvents = true;
+        _grid.EndEdit();
+        row.Cells[ColEnabled].Value = false;
+        row.Cells[ColKey].Style.Font = _regularCellFont;
+        var unitDisplayList = StyleSchema.DimensionUnits.Select(StyleSchema.UnitToDisplay).ToArray();
+        ConfigureValueAndUnitCells(row, field, field.DefaultRawValue, unitDisplayList);
+        _suppressEvents = false;
+
+        _doc.SetEntry(field.Section, field.Key, enabled: false, value: field.DefaultRawValue);
+        UpdateCategoryTreeCountsInPlace();
+        UpdateStatusBar();
+    }
+
+    private void OnGridSelectionChanged(object? sender, EventArgs e)
+    {
+        UpdateDescriptionForCurrentRow();
+    }
+
+    private void UpdateDescriptionForCurrentRow()
+    {
+        if (_grid.CurrentRow is null || _grid.CurrentRow.Index < 0 || _grid.CurrentRow.Index >= _visibleFields.Count)
+        {
+            _descriptionLabel.Text = "項目を選択すると詳細説明が表示されます。";
+            return;
+        }
+
+        var field = _visibleFields[_grid.CurrentRow.Index];
+        var desc = string.IsNullOrEmpty(field.Description) ? "（説明なし）" : field.Description.Replace("\r\n", " ").Replace("\n", " ");
+        _descriptionLabel.Text = $"[{field.Section}] {field.Key}  (デフォルト: {field.DefaultRawValue})\n{desc}";
+    }
+
+    private void UpdateStatusBar()
+    {
+        var dirtyMark = _doc.IsDirty ? " *" : string.Empty;
+        var pathDisplay = _doc.FilePath ?? "(未保存の新規ファイル)";
+        Text = $"TVTest Style Editor - {Path.GetFileName(pathDisplay)}{dirtyMark}";
+        _statusFileLabel.Text = pathDisplay + dirtyMark;
+        _statusCountLabel.Text = $"有効(上書き): {_doc.CountActiveEntries()} 件";
+        _statusEncodingLabel.Text = _doc.Encoding.EncodingName;
+    }
+
+    private bool ConfirmDiscardIfDirty()
+    {
+        if (!_doc.IsDirty)
+            return true;
+
+        var res = MessageBox.Show(
+            this,
+            "未保存の変更があります。保存しますか？",
+            "確認",
+            MessageBoxButtons.YesNoCancel,
+            MessageBoxIcon.Question);
+
+        if (res == DialogResult.Cancel)
+            return false;
+
+        if (res == DialogResult.Yes)
+            return SaveCurrentFile();
+
+        return true;
+    }
+
+    private void OpenFile(string path, bool promptIfDirty)
+    {
+        if (promptIfDirty && !ConfirmDiscardIfDirty())
+            return;
+
+        try
+        {
+            _doc = StyleIniDocument.Load(path);
+            _config.LastOpenedPath = path;
+            _config.Save();
+            RefreshProfileCombo();
+            RefreshCategoryTree();
+            RebuildGridRows();
+            UpdateStatusBar();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"ファイルを開けませんでした。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void OpenFileWithDialog()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "TVTest.style.ini を開く",
+            Filter = "TVTest Style INI (*.style.ini;*.ini)|*.style.ini;*.ini|すべてのファイル (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            OpenFile(dlg.FileName, promptIfDirty: true);
+    }
+
+    private void OpenFromFolderDialog()
+    {
+        using var dlg = new FolderBrowserDialog
+        {
+            Description = "TVTest フォルダを選択してください",
+            UseDescriptionForTitle = true
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        var iniPath = Path.Combine(dlg.SelectedPath, "TVTest.style.ini");
+        if (File.Exists(iniPath))
+        {
+            OpenFile(iniPath, promptIfDirty: true);
+            return;
+        }
+
+        var create = MessageBox.Show(
+            this,
+            $"選択したフォルダに TVTest.style.ini が見つかりません。\nテンプレートから新規作成しますか？\n\n{iniPath}",
+            "新規作成",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (create == DialogResult.Yes)
+        {
+            if (!ConfirmDiscardIfDirty())
+                return;
+            _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText, iniPath);
+            RefreshProfileCombo();
+            RefreshCategoryTree();
+            RebuildGridRows();
+            UpdateStatusBar();
+        }
+    }
+
+    private void NewFromTemplate()
+    {
+        if (!ConfirmDiscardIfDirty())
+            return;
+
+        _doc = StyleIniDocument.CreateFromTemplate(StyleSchema.TemplateText);
+        RefreshProfileCombo();
+        RefreshCategoryTree();
+        RebuildGridRows();
+        UpdateStatusBar();
+    }
+
+    private bool SaveCurrentFile()
+    {
+        _grid.EndEdit();
+
+        if (string.IsNullOrEmpty(_doc.FilePath))
+            return SaveFileAs();
+
+        try
+        {
+            _doc.Save(_doc.FilePath, _config.CreateBackupOnSave);
+            UpdateStatusBar();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"保存に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private bool SaveFileAs()
+    {
+        _grid.EndEdit();
+
+        using var dlg = new SaveFileDialog
+        {
+            Title = "TVTest.style.ini を保存",
+            FileName = "TVTest.style.ini",
+            Filter = "TVTest Style INI (*.style.ini;*.ini)|*.style.ini;*.ini|すべてのファイル (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return false;
+
+        try
+        {
+            _doc.Save(dlg.FileName, _config.CreateBackupOnSave);
+            _config.LastOpenedPath = dlg.FileName;
+            _config.Save();
+            RefreshProfileCombo();
+            UpdateStatusBar();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"保存に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private void ReloadCurrentFile()
+    {
+        if (string.IsNullOrEmpty(_doc.FilePath) || !File.Exists(_doc.FilePath))
+            return;
+        OpenFile(_doc.FilePath, promptIfDirty: true);
+    }
+
+    private void ShowUnsavedDiff()
+    {
+        _grid.EndEdit();
+        var diffLines = _doc.BuildChangeSummaryLines();
+        using var dlg = new TextDiffDialog("未保存の変更差分プレビュー", diffLines, showSaveButton: true);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            SaveCurrentFile();
+    }
+
+    private void RegisterCurrentFileAsProfile()
+    {
+        if (string.IsNullOrEmpty(_doc.FilePath))
+        {
+            MessageBox.Show(this, "先にファイルを開くか保存してください。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        if (_config.Profiles.Any(p => string.Equals(p.FilePath, _doc.FilePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            MessageBox.Show(this, "現在のファイルはすでにプロファイル登録されています。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var defaultName = Path.GetFileName(Path.GetDirectoryName(_doc.FilePath)) ?? Path.GetFileName(_doc.FilePath);
+        _config.Profiles.Add(new ProfileEntry { Name = defaultName, FilePath = _doc.FilePath });
+        _config.Save();
+        RefreshProfileCombo();
+        MessageBox.Show(this, $"プロファイル「{defaultName}」を登録しました。", "登録完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void OpenProfileManager()
+    {
+        using var dlg = new ProfileManagerDialog(_config);
+        dlg.ShowDialog(this);
+        if (dlg.Changed)
+            RefreshProfileCombo();
+    }
+
+    private void OpenDiffSyncDialog()
+    {
+        _grid.EndEdit();
+        if (_doc.IsDirty)
+        {
+            var res = MessageBox.Show(
+                this,
+                "現在のファイルに未保存の変更があります。比較前に保存しますか？",
+                "確認",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+            if (res == DialogResult.Cancel)
+                return;
+            if (res == DialogResult.Yes && !SaveCurrentFile())
+                return;
+        }
+
+        using var dlg = new DiffSyncDialog(_config, _doc.FilePath);
+        dlg.ShowDialog(this);
+
+        if (!string.IsNullOrEmpty(_doc.FilePath) && dlg.ModifiedFilePaths.Contains(_doc.FilePath))
+            OpenFile(_doc.FilePath, promptIfDirty: false);
+    }
+
+    private void SetThemeMode(string mode)
+    {
+        if (_config.ThemeMode == mode)
+            return;
+
+        _config.ThemeMode = mode;
+        _config.Save();
+        UpdateThemeMenuChecks();
+
+        MessageBox.Show(
+            this,
+            "配色テーマの変更はアプリを再起動すると反映されます。",
+            "テーマ設定",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+    }
+
+    private void UpdateThemeMenuChecks()
+    {
+        _themeSystemItem.Checked = _config.ThemeMode == "System";
+        _themeDarkItem.Checked = _config.ThemeMode == "Dark";
+        _themeLightItem.Checked = _config.ThemeMode == "Light";
+    }
+
+    private void OpenCurrentInExplorer()
+    {
+        if (string.IsNullOrEmpty(_doc.FilePath) || !File.Exists(_doc.FilePath))
+            return;
+        System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{_doc.FilePath}\"");
+    }
+
+    private void OnDragDropFile(object? sender, DragEventArgs e)
+    {
+        if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
+            return;
+
+        var resolved = Program.ResolveStyleIniPath(files[0]);
+        if (resolved is not null)
+            OpenFile(resolved, promptIfDirty: true);
+        else
+            MessageBox.Show(this, "ドロップされた項目から TVTest.style.ini が見つかりませんでした。", "情報", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void OnFormClosingCheck(object? sender, FormClosingEventArgs e)
+    {
+        _grid.EndEdit();
+        if (!ConfirmDiscardIfDirty())
+            e.Cancel = true;
+    }
+}

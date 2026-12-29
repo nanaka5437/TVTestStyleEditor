@@ -269,12 +269,9 @@ public sealed class MainForm : Form
                 ? _config.LastOpenedPath
                 : _config.Profiles.FirstOrDefault(p => File.Exists(p.FilePath))?.FilePath);
 
-        if (!string.IsNullOrEmpty(toOpen) && File.Exists(toOpen))
+        if (string.IsNullOrEmpty(toOpen) || !File.Exists(toOpen) || !OpenFile(toOpen, promptIfDirty: false))
         {
-            OpenFile(toOpen, promptIfDirty: false);
-        }
-        else
-        {
+            // Nothing was opened: show the blank template instead of an empty window
             RefreshCategoryTree();
             RebuildGridRows();
             UpdateStatusBar();
@@ -1294,10 +1291,10 @@ public sealed class MainForm : Form
         return true;
     }
 
-    private void OpenFile(string path, bool promptIfDirty)
+    private bool OpenFile(string path, bool promptIfDirty)
     {
         if (promptIfDirty && !ConfirmDiscardIfDirty())
-            return;
+            return false;
 
         try
         {
@@ -1314,10 +1311,12 @@ public sealed class MainForm : Form
             UpdateStatusBar();
             UpdateUndoRedoUi();
             _previewCanvas.SetDocument(_doc, _useCompanionColorsCheck.Checked ? _companionColors : TVTestColorScheme.CreateDefault());
+            return true;
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, $"ファイルを開けませんでした。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
         }
     }
 

@@ -500,6 +500,28 @@ public sealed class MainForm : Form
         grid.SelectionChanged += OnGridSelectionChanged;
         grid.DataError += (_, e) => { e.ThrowException = false; };
 
+        var ctxMenu = new ContextMenuStrip();
+        var bulkMarginsItem = new ToolStripMenuItem("4方向 (left/top/right/bottom) を一括設定...", null, (_, _) => OpenBulkMarginsForSelectedRow());
+        var resetRowItem = new ToolStripMenuItem("この項目をデフォルトに戻す", null, (_, _) => ResetSelectedRow());
+        var copyKeyItem = new ToolStripMenuItem("キー名をコピー", null, (_, _) => CopySelectedKeyName());
+        ctxMenu.Items.AddRange([bulkMarginsItem, resetRowItem, new ToolStripSeparator(), copyKeyItem]);
+        ctxMenu.Opening += (_, e) =>
+        {
+            if (grid.CurrentRow is null || grid.CurrentRow.Index < 0 || grid.CurrentRow.Index >= _visibleFields.Count)
+            {
+                e.Cancel = true;
+                return;
+            }
+            var field = _visibleFields[grid.CurrentRow.Index];
+            bulkMarginsItem.Enabled = TryGetFourSidePrefix(field.Key, out _);
+        };
+        grid.ContextMenuStrip = ctxMenu;
+        grid.CellMouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right && e.RowIndex >= 0 && e.RowIndex < grid.Rows.Count)
+                grid.CurrentCell = grid.Rows[e.RowIndex].Cells[Math.Max(0, e.ColumnIndex)];
+        };
+
         return grid;
     }
 
@@ -1121,6 +1143,69 @@ public sealed class MainForm : Form
             var field = _visibleFields[_grid.CurrentRow.Index];
             _previewCanvas.HighlightByKey(field.Key);
         }
+    }
+
+    private static bool TryGetFourSidePrefix(string key, out string prefix)
+    {
+        string[] suffixes = [".left", ".top", ".right", ".bottom"];
+        foreach (var s in suffixes)
+        {
+            if (key.EndsWith(s, StringComparison.OrdinalIgnoreCase))
+            {
+                prefix = key[..^s.Length];
+                int matches = suffixes.Count(sf => StyleSchema.Find("Styles", prefix + sf) is not null);
+                if (matches >= 2)
+                    return true;
+            }
+        }
+        prefix = string.Empty;
+        return false;
+    }
+
+    private void OpenBulkMarginsForSelectedRow()
+    {
+        if (_grid.CurrentRow is null || _grid.CurrentRow.Index < 0 || _grid.CurrentRow.Index >= _visibleFields.Count)
+            return;
+
+        var field = _visibleFields[_grid.CurrentRow.Index];
+        if (!TryGetFourSidePrefix(field.Key, out var prefix))
+            return;
+
+        _grid.EndEdit();
+        using var dlg = new BulkMarginsDialog(prefix, _doc);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ResultValues.Count == 0)
+            return;
+
+        var changes = new List<StyleKeyChange>();
+        foreach (var kv in dlg.ResultValues)
+        {
+            var prev = _doc.GetEntry("Styles", kv.Key);
+            var def = StyleSchema.Find("Styles", kv.Key);
+            var prevVal = prev.IsPresent ? prev.Value : (def?.DefaultRawValue ?? "0");
+            _doc.SetEntry("Styles", kv.Key, enabled: true, value: kv.Value, commentAbove: def?.Description);
+            changes.Add(new StyleKeyChange("Styles", kv.Key, prev.IsEnabled, prevVal, true, kv.Value, def?.Description));
+        }
+
+        _undoManager.Record($"4方向一括設定: {prefix}", changes);
+        RebuildGridRows();
+        UpdateCategoryTreeCountsInPlace();
+        UpdateStatusBar();
+        UpdateUndoRedoUi();
+        _previewCanvas.RefreshPreview();
+    }
+
+    private void ResetSelectedRow()
+    {
+        if (_grid.CurrentRow is null || _grid.CurrentRow.Index < 0 || _grid.CurrentRow.Index >= _visibleFields.Count)
+            return;
+        OnGridCellContentClick(_grid, new DataGridViewCellEventArgs(ColReset, _grid.CurrentRow.Index));
+    }
+
+    private void CopySelectedKeyName()
+    {
+        if (_grid.CurrentRow is null || _grid.CurrentRow.Index < 0 || _grid.CurrentRow.Index >= _visibleFields.Count)
+            return;
+        Clipboard.SetText(_visibleFields[_grid.CurrentRow.Index].Key);
     }
 
     private void UpdateDescriptionForCurrentRow()

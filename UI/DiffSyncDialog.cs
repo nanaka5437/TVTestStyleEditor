@@ -43,7 +43,7 @@ public sealed class DiffSyncDialog : Form
         var topPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 98,
+            AutoSize = true,
             ColumnCount = 3,
             RowCount = 3,
             Padding = new Padding(10, 8, 10, 4)
@@ -162,6 +162,7 @@ public sealed class DiffSyncDialog : Form
         Controls.Add(_grid);
         Controls.Add(topPanel);
         Controls.Add(bottomPanel);
+        DialogScaling.Apply(this);
 
         Shown += (_, _) =>
         {

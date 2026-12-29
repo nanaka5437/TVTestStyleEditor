@@ -78,6 +78,7 @@ public sealed class TextDiffDialog : Form
         Controls.Add(richText);
         Controls.Add(infoLabel);
         Controls.Add(buttonPanel);
+        DialogScaling.Apply(this);
     }
 
     protected override void Dispose(bool disposing)

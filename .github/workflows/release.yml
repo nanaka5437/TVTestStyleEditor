@@ -23,7 +23,29 @@ jobs:
           dotnet-version: '11.0.x'
 
       - name: Publish self-contained single-file EXE (win-x64)
-        run: dotnet publish TVTestStyleEditor.csproj -c Release -o publish
+        shell: pwsh
+        run: |
+          $versionArgs = @()
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+            # Each file version part is limited to 16 bits, so a date tag is split into year.month.day
+            if ($version -match '^(\d{4})(\d{2})(\d{2})(?:\.(\d+))?$') {
+              $fileVersion = '{0}.{1}.{2}.{3}' -f [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4]
+            }
+            elseif ($version -match '^(\d+\.\d+(?:\.\d+){0,2})(?:-[0-9A-Za-z.-]+)?$') {
+              $fileVersion = $Matches[1]
+            }
+            else {
+              throw "Unsupported version tag: $env:GITHUB_REF_NAME (use vYYYYMMDD, vYYYYMMDD.N or v1.2.3)"
+            }
+            $versionArgs = @(
+              "-p:InformationalVersion=$version"
+              "-p:AssemblyVersion=$fileVersion"
+              "-p:FileVersion=$fileVersion"
+              '-p:IncludeSourceRevisionInInformationalVersion=false'
+            )
+          }
+          dotnet publish TVTestStyleEditor.csproj -c Release -o publish @versionArgs
 
       - name: Create ZIP archive
         shell: pwsh

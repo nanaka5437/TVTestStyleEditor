@@ -18,6 +18,9 @@ public sealed class AppConfig
     public string ThemeMode { get; set; } = "System"; // System, Dark, Light
     public bool CreateBackupOnSave { get; set; } = true;
 
+    // Set when an unreadable config could not be backed up, so saving would destroy it.
+    private bool _saveBlocked;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -52,9 +55,10 @@ public sealed class AppConfig
 
     public static AppConfig Load()
     {
+        string? path = null;
         try
         {
-            var path = GetConfigFilePath();
+            path = GetConfigFilePath();
             if (File.Exists(path))
             {
                 var json = File.ReadAllText(path);
@@ -75,20 +79,43 @@ public sealed class AppConfig
         }
         catch
         {
-            // Ignore malformed config and return default
+            // Start with defaults, but keep the unreadable file so that the next save
+            // does not erase the registered profiles and presets.
+            return new AppConfig { _saveBlocked = !TryPreserveUnreadableConfig(path) };
         }
         return new AppConfig();
     }
 
+    private static bool TryPreserveUnreadableConfig(string? path)
+    {
+        try
+        {
+            if (path is not null && File.Exists(path))
+                File.Copy(path, path + ".corrupt.bak", overwrite: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public void Save()
     {
+        if (_saveBlocked)
+            return;
+
         try
         {
             var path = GetConfigFilePath();
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
+
+            // Replace the file in one step so an interrupted write cannot truncate it.
+            var tempPath = path + ".tmp";
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(this, JsonOptions));
+            File.Move(tempPath, path, overwrite: true);
         }
         catch
         {

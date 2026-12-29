@@ -41,13 +41,13 @@ internal static class Program
     internal static string? ResolveStyleIniPath(string inputPath)
     {
         if (File.Exists(inputPath))
-            return inputPath;
+            return Path.GetFullPath(inputPath);
 
         if (Directory.Exists(inputPath))
         {
             var candidate = Path.Combine(inputPath, "TVTest.style.ini");
             if (File.Exists(candidate))
-                return candidate;
+                return Path.GetFullPath(candidate);
         }
 
         return null;

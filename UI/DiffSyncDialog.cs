@@ -193,6 +193,8 @@ public sealed class DiffSyncDialog : Form
 
         try
         {
+            leftPath = Path.GetFullPath(leftPath);
+            rightPath = Path.GetFullPath(rightPath);
             _leftDoc = StyleIniDocument.Load(leftPath);
             _rightDoc = StyleIniDocument.Load(rightPath);
         }

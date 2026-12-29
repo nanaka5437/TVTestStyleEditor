@@ -218,7 +218,7 @@ public sealed partial class PreviewCanvas
             {
                 HeightKey = "control-panel.volume.bar.height",
                 MinValue = 2,
-                MaxValue = 32
+                MaxValue = 28
             }
         });
     }
@@ -284,6 +284,8 @@ public sealed partial class PreviewCanvas
                 TopKey = "osd.margin.top",
                 MinValue = 16,
                 MaxValue = 160,
+                HeightMinValue = 12,
+                HeightMaxValue = 120,
                 MarginMinValue = 0,
                 MarginMaxValue = 120
             }

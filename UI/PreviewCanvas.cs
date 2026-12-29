@@ -483,8 +483,18 @@ public sealed partial class PreviewCanvas : Control
             if (!s.InitialKeys.TryGetValue(key, out var init))
                 return;
 
-            int minVal = isMarginKey ? (b.MarginMinValue ?? b.MinValue) : b.MinValue;
-            int maxVal = isMarginKey ? (b.MarginMaxValue ?? b.MaxValue) : b.MaxValue;
+            bool isHeight = key == b.HeightKey;
+            int minPx = isMarginKey ? (b.MarginMinValue ?? b.MinValue) : isHeight ? (b.HeightMinValue ?? b.MinValue) : b.MinValue;
+            int maxPx = isMarginKey ? (b.MarginMaxValue ?? b.MaxValue) : isHeight ? (b.HeightMaxValue ?? b.MaxValue) : b.MaxValue;
+
+            // Scene limits are rendered pixels; constrain the stored value in its own unit.
+            int minVal = StyleMetrics.FromPixels(minPx, init.Unit, s.EffectiveDpi);
+            int maxVal = StyleMetrics.FromPixels(maxPx, init.Unit, s.EffectiveDpi);
+            if (StyleMetrics.ToPixels(minVal, init.Unit, s.EffectiveDpi) < minPx)
+                minVal++;
+            if (StyleMetrics.ToPixels(maxVal, init.Unit, s.EffectiveDpi) > maxPx)
+                maxVal--;
+            maxVal = Math.Max(minVal, maxVal);
 
             int unitDelta = StyleMetrics.FromPixels(pixelDelta, init.Unit, s.EffectiveDpi);
             int rawNext = init.StartVal + unitDelta;

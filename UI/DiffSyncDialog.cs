@@ -5,6 +5,7 @@ namespace TVTestStyleEditor.UI;
 public sealed class DiffSyncDialog : Form
 {
     private readonly AppConfig _config;
+    private readonly string? _protectedPath;
     private readonly ComboBox _leftCombo;
     private readonly ComboBox _rightCombo;
     private readonly CheckBox _onlyDiffCheck;
@@ -28,9 +29,10 @@ public sealed class DiffSyncDialog : Form
 
     private List<DiffRow> _rows = [];
 
-    public DiffSyncDialog(AppConfig config, string? initialLeftPath = null)
+    public DiffSyncDialog(AppConfig config, string? initialLeftPath = null, string? protectedPath = null)
     {
         _config = config;
+        _protectedPath = protectedPath is null ? null : Path.GetFullPath(protectedPath);
 
         Text = "2つの TVTest.style.ini を比較・同期";
         Size = new Size(1020, 620);
@@ -127,6 +129,9 @@ public sealed class DiffSyncDialog : Form
             Text = "2つのファイルを選択して「比較実行」を押してください。"
         };
 
+        _leftCombo.TextChanged += (_, _) => InvalidateComparison();
+        _rightCombo.TextChanged += (_, _) => InvalidateComparison();
+
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
@@ -180,8 +185,18 @@ public sealed class DiffSyncDialog : Form
         }
     }
 
+    private void InvalidateComparison()
+    {
+        _leftDoc = null;
+        _rightDoc = null;
+        _rows.Clear();
+        _grid.Rows.Clear();
+        _summaryLabel.Text = "2つのファイルを選択して「比較実行」を押してください。";
+    }
+
     private void CompareFiles()
     {
+        InvalidateComparison();
         var leftPath = _leftCombo.Text.Trim();
         var rightPath = _rightCombo.Text.Trim();
 
@@ -193,10 +208,10 @@ public sealed class DiffSyncDialog : Form
 
         try
         {
-            leftPath = Path.GetFullPath(leftPath);
-            rightPath = Path.GetFullPath(rightPath);
-            _leftDoc = StyleIniDocument.Load(leftPath);
-            _rightDoc = StyleIniDocument.Load(rightPath);
+            var leftDoc = StyleIniDocument.Load(Path.GetFullPath(leftPath));
+            var rightDoc = StyleIniDocument.Load(Path.GetFullPath(rightPath));
+            _leftDoc = leftDoc;
+            _rightDoc = rightDoc;
         }
         catch (Exception ex)
         {
@@ -312,6 +327,12 @@ public sealed class DiffSyncDialog : Form
         _grid.EndEdit();
         var targetDoc = leftToRight ? _rightDoc : _leftDoc;
         var targetPath = targetDoc.FilePath!;
+
+        if (string.Equals(Path.GetFullPath(targetPath), _protectedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "保存されていない変更があるため、現在のファイルには同期できません。エディターで保存してから再試行してください。", "同期の中断", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         var selectedItems = new List<DiffRow>();
         foreach (DataGridViewRow gridRow in _grid.Rows)
